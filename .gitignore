@@ -1,0 +1,45 @@
+# Python / uv
+.venv/
+server/.venv/
+uv.lock
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node / UI build
+node_modules/
+ui/node_modules/
+npm-debug.log*
+
+# Secrets & local credentials
+*.key
+*.pem
+.env
+.env.*
+credentials.json
+guardrails.json
+
+# Generated projects & media outputs
+avt-projects/
+*.mp4
+*.mov
+*.mkv
+*.wav
+*.mp3
+*.srt
+*.ass
+
+# Heavy local reference PDFs
+docs/*.pdf
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+.vscode/
+.idea/

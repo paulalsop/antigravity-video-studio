@@ -1,0 +1,18 @@
+{
+  "name": "avt",
+  "displayName": "Antigravity Video Studio",
+  "version": "0.1.0",
+  "description": "Commercial AI short-video & course production MCP App plugin for Google Antigravity. Connects to aitoken.tools (USD) & cn.aitoken.tools (CNY) with zero-waste visual anchoring, Seedance 2.5 draft-to-1080p upgrades, 60fps code-driven motion cards, FFmpeg mastering with ASS/SRT subtitles, budget guardrails, and optional Colab GPU voice cloning.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "paulalsop",
+    "url": "https://github.com/paulalsop"
+  },
+  "homepage": "https://github.com/paulalsop/antigravity-video-studio",
+  "repository": "https://github.com/paulalsop/antigravity-video-studio",
+  "suggestedPrompts": [
+    "打开 Antigravity Video Studio 面板，帮孩子做一条 60 秒《鸡兔同笼》趣味动画讲解视频（AI情景动画 + 纯代码分步公式板书）",
+    "用我的商品实物图制作一条 15 秒竖屏 9:16 抖音带货爆款广告（先跑 480p 样片确认再升 1080p + 价格卖点卡）",
+    "策划并制作一段 21:9 电影宽银幕暗黑奇幻 Boss 登场游戏 CG 过场动画（跨镜尾帧续接 + 电影黑边章节字卡）"
+  ]
+}

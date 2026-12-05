@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "avt": {
+      "command": "bash",
+      "args": [
+        "${PLUGIN_ROOT}/bin/avt-server",
+        "--data_dir=${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

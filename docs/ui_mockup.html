@@ -1,0 +1,1066 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1440px;
+      height: 900px;
+      overflow: hidden;
+      background: #090b10;
+      color: #f4f4f5;
+      font-family: "PingFang SC", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 12.5px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      width: 1440px;
+      height: 900px;
+      background: radial-gradient(circle at 18% 0%, rgba(99, 102, 241, 0.12), transparent 38%),
+                  radial-gradient(circle at 85% 0%, rgba(249, 115, 22, 0.10), transparent 35%),
+                  #0b0d13;
+    }
+    /* Top Header */
+    .topbar {
+      height: 54px;
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(15, 18, 26, 0.88);
+    }
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .logo-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #f97316, #ec4899 55%, #6366f1);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 13px;
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(249, 115, 22, 0.35);
+    }
+    .brand-name {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.2px;
+    }
+    .proj-pill {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      font-size: 12px;
+      color: #e4e4e7;
+    }
+    .proj-badge {
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: rgba(56, 189, 248, 0.16);
+      color: #7dd3fc;
+      font-size: 10.5px;
+      font-weight: 600;
+    }
+    .top-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .station-pill {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.11);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      color: #6ee7b7;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .dot-live {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: #10b981;
+      box-shadow: 0 0 8px #10b981;
+    }
+    .wallet-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 5px 12px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 11.5px;
+    }
+    .wallet-val { font-weight: 700; color: #fde68a; }
+    .budget-mini {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: #a1a1aa;
+    }
+    .budget-track {
+      width: 58px;
+      height: 5px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.12);
+      overflow: hidden;
+    }
+    .budget-fill {
+      width: 24%;
+      height: 100%;
+      background: linear-gradient(90deg, #10b981, #f59e0b);
+    }
+    .btn-export {
+      padding: 7px 14px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #f97316, #ea580c);
+      color: #fff;
+      font-weight: 700;
+      font-size: 12px;
+      border: none;
+      box-shadow: 0 4px 14px rgba(249, 115, 22, 0.32);
+    }
+
+    /* Main 3-Column Workspace */
+    .workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 278px 1fr 352px;
+      min-height: 0;
+    }
+
+    /* Left Column: Asset Vault */
+    .col-left {
+      border-right: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(14, 17, 24, 0.75);
+      display: flex;
+      flex-direction: column;
+      padding: 12px;
+      gap: 11px;
+    }
+    .seg-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      padding: 3px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .seg-tab {
+      text-align: center;
+      padding: 5px 4px;
+      font-size: 11.5px;
+      color: #a1a1aa;
+      border-radius: 6px;
+      font-weight: 600;
+    }
+    .seg-tab.active {
+      background: rgba(255, 255, 255, 0.11);
+      color: #fff;
+    }
+    .dropzone {
+      border: 1.5px dashed rgba(99, 102, 241, 0.45);
+      background: rgba(99, 102, 241, 0.07);
+      border-radius: 10px;
+      padding: 12px 10px;
+      text-align: center;
+    }
+    .dropzone-title {
+      font-weight: 700;
+      color: #c7d2fe;
+      font-size: 12px;
+      margin-bottom: 3px;
+    }
+    .dropzone-sub {
+      font-size: 10.5px;
+      color: #818cf8;
+      line-height: 1.4;
+    }
+    .sec-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 700;
+      color: #94a3b8;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      margin-top: 2px;
+    }
+    .asset-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .asset-item {
+      display: flex;
+      gap: 9px;
+      padding: 8px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      align-items: center;
+    }
+    .asset-item.locked {
+      border-color: rgba(249, 115, 22, 0.45);
+      background: rgba(249, 115, 22, 0.06);
+    }
+    .asset-thumb {
+      width: 48px;
+      height: 48px;
+      border-radius: 7px;
+      flex: none;
+      display: grid;
+      place-items: center;
+      font-size: 20px;
+      position: relative;
+      overflow: hidden;
+    }
+    .thumb-owl { background: linear-gradient(135deg, #1e3a8a, #3b82f6); }
+    .thumb-cup { background: linear-gradient(135deg, #064e3b, #10b981); }
+    .thumb-wav { background: linear-gradient(135deg, #4c1d95, #8b5cf6); }
+    .asset-meta { min-width: 0; flex: 1; }
+    .asset-name {
+      font-size: 12px;
+      font-weight: 600;
+      color: #f4f4f5;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .asset-tags {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+      margin-top: 4px;
+    }
+    .mini-tag {
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(255,255,255,0.08);
+      color: #cbd5e1;
+    }
+    .mini-tag.ok { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; }
+    .mini-tag.orange { background: rgba(249, 115, 22, 0.2); color: #fdba74; }
+    .mini-tag.purple { background: rgba(139, 92, 246, 0.22); color: #ddd6fe; }
+
+    .export-card {
+      margin-top: auto;
+      padding: 10px 11px;
+      border-radius: 10px;
+      background: linear-gradient(180deg, rgba(30, 41, 59, 0.7), rgba(15, 23, 42, 0.9));
+      border: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .export-card-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #e2e8f0;
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .export-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 5px 0;
+      border-top: 1px solid rgba(255,255,255,0.06);
+      font-size: 11px;
+      color: #cbd5e1;
+    }
+    .link-btn {
+      color: #38bdf8;
+      font-weight: 600;
+      font-size: 10.5px;
+    }
+
+    /* Center Column: Theater Stage + Storyboard */
+    .col-center {
+      display: flex;
+      flex-direction: column;
+      padding: 14px 16px;
+      gap: 12px;
+      min-width: 0;
+    }
+    .stage-box {
+      background: #05070b;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 12px;
+      padding: 10px 12px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .stage-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .stage-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .take-pill {
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: rgba(255,255,255,0.09);
+      font-size: 10.5px;
+      color: #fde68a;
+      white-space: nowrap;
+    }
+    .stage-actions {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex: none;
+    }
+    .btn-ghost-sm {
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.1);
+      color: #e4e4e7;
+      font-size: 10.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .btn-upgrade {
+      padding: 4px 9px;
+      border-radius: 6px;
+      background: linear-gradient(135deg, #8b5cf6, #6366f1);
+      color: #fff;
+      font-size: 10.5px;
+      font-weight: 700;
+      box-shadow: 0 2px 10px rgba(99, 102, 241, 0.35);
+      white-space: nowrap;
+    }
+
+    /* Simulated 16:9 Video Canvas */
+    .video-canvas {
+      height: 368px;
+      border-radius: 9px;
+      position: relative;
+      overflow: hidden;
+      background: linear-gradient(180deg, #1e3a5f 0%, #2d6a4f 62%, #1b4332 100%);
+      border: 1px solid rgba(255,255,255,0.08);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .scene-art {
+      width: 100%;
+      height: 100%;
+      position: relative;
+    }
+    .safe-guide {
+      position: absolute;
+      inset: 14px 24px;
+      border: 1px dashed rgba(255, 255, 255, 0.18);
+      border-radius: 6px;
+      pointer-events: none;
+    }
+    .badge-overlay-tl {
+      position: absolute;
+      top: 12px;
+      left: 14px;
+      display: flex;
+      gap: 6px;
+    }
+    .glass-chip {
+      padding: 3px 9px;
+      border-radius: 6px;
+      background: rgba(9, 11, 16, 0.72);
+      border: 1px solid rgba(255,255,255,0.15);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #f8fafc;
+    }
+    .glass-chip.draft {
+      border-color: rgba(250, 204, 21, 0.5);
+      color: #fef08a;
+    }
+    .subtitle-bar {
+      position: absolute;
+      bottom: 22px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 6px 18px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.68);
+      color: #ffffff;
+      font-size: 15.5px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      text-shadow: 0 2px 4px rgba(0,0,0,0.9);
+      white-space: nowrap;
+      border: 1px solid rgba(255,255,255,0.14);
+    }
+    .subtitle-hl { color: #facc15; }
+
+    /* Player Controls */
+    .player-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-top: 2px;
+    }
+    .play-circle {
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      background: #fff;
+      color: #090b10;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 11px;
+      flex: none;
+    }
+    .scrubber {
+      flex: 1;
+      height: 6px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.12);
+      position: relative;
+    }
+    .scrubber-fill {
+      width: 38%;
+      height: 100%;
+      border-radius: 99px;
+      background: #f97316;
+    }
+    .time-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: #a1a1aa;
+    }
+
+    /* Storyboard Deck */
+    .storyboard-panel {
+      flex: 1;
+      background: rgba(15, 18, 26, 0.78);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 12px;
+      padding: 11px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      min-height: 0;
+    }
+    .chapter-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .chapter-tabs {
+      display: flex;
+      gap: 6px;
+    }
+    .chap-pill {
+      padding: 4px 9px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(255,255,255,0.05);
+      color: #94a3b8;
+      white-space: nowrap;
+    }
+    .chap-pill.active {
+      background: rgba(249, 115, 22, 0.16);
+      color: #fdba74;
+      border: 1px solid rgba(249, 115, 22, 0.35);
+    }
+    .shot-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      flex: 1;
+    }
+    .shot-card {
+      border-radius: 9px;
+      background: rgba(255,255,255,0.03);
+      border: 1px solid rgba(255,255,255,0.08);
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .shot-card.selected {
+      border: 1.5px solid #f97316;
+      background: rgba(249, 115, 22, 0.07);
+      box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.14);
+    }
+    .shot-preview {
+      height: 88px;
+      border-radius: 6px;
+      position: relative;
+      overflow: hidden;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .sp-1 { background: linear-gradient(135deg, #1e293b, #334155); }
+    .sp-2 { background: linear-gradient(135deg, #1e3a5f, #2d6a4f); }
+    .sp-3 { background: linear-gradient(135deg, #0f172a, #1e1b4b); border: 1px solid rgba(99,102,241,0.3); }
+    .sp-4 { background: linear-gradient(135deg, #312e81, #1e293b); }
+    .shot-top-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .shot-num {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(0,0,0,0.6);
+    }
+    .shot-kind-ai {
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(249, 115, 22, 0.85);
+      color: #fff;
+    }
+    .shot-kind-code {
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(16, 185, 129, 0.85);
+      color: #fff;
+    }
+    .shot-bottom-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: #e2e8f0;
+      background: rgba(0,0,0,0.52);
+      padding: 2px 5px;
+      border-radius: 4px;
+    }
+    .shot-desc {
+      font-size: 11px;
+      color: #d4d4d8;
+      line-height: 1.38;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .shot-foot {
+      margin-top: auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10.5px;
+    }
+
+    /* Right Column: 5D Prompt & Script Inspector */
+    .col-right {
+      border-left: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(14, 17, 24, 0.82);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .insp-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .insp-title {
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .view-toggle {
+      display: flex;
+      background: rgba(255,255,255,0.06);
+      padding: 2px;
+      border-radius: 6px;
+      font-size: 10.5px;
+    }
+    .vt-item {
+      padding: 3px 7px;
+      border-radius: 4px;
+      color: #a1a1aa;
+      font-weight: 600;
+    }
+    .vt-item.active {
+      background: rgba(255,255,255,0.12);
+      color: #fff;
+    }
+    .dim-block {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 9px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .dim-block.hl-script {
+      border-color: rgba(250, 204, 21, 0.35);
+      background: rgba(250, 204, 21, 0.04);
+    }
+    .dim-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 700;
+      color: #cbd5e1;
+    }
+    .dim-sub {
+      font-size: 10px;
+      color: #71717a;
+      font-weight: 500;
+    }
+    .anchor-chips {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .anchor-chip {
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      background: rgba(59, 130, 246, 0.16);
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      color: #93c5fd;
+      font-weight: 600;
+    }
+    .anchor-chip.voice {
+      background: rgba(139, 92, 246, 0.16);
+      border-color: rgba(139, 92, 246, 0.35);
+      color: #ddd6fe;
+    }
+    .prompt-box {
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: #e4e4e7;
+      background: rgba(0, 0, 0, 0.28);
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius: 6px;
+      padding: 7px 8px;
+    }
+    .style-pills {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .style-pill {
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      background: rgba(255,255,255,0.07);
+      color: #e2e8f0;
+      border: 1px solid rgba(255,255,255,0.1);
+    }
+    .style-pill.on {
+      background: rgba(249, 115, 22, 0.18);
+      border-color: rgba(249, 115, 22, 0.45);
+      color: #fdba74;
+      font-weight: 600;
+    }
+    .lock-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: #a1a1aa;
+    }
+    .insp-footer {
+      margin-top: auto;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .btn-ai-chat {
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(99, 102, 241, 0.16);
+      border: 1px solid rgba(99, 102, 241, 0.4);
+      color: #c7d2fe;
+      font-weight: 700;
+      font-size: 11.5px;
+      text-align: center;
+    }
+    .btn-reroll {
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 11.5px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="logo-mark">AVT</div>
+        <div class="brand-name">Antigravity Video Studio</div>
+        <div class="proj-pill">
+          <span class="proj-badge">教育精品课</span>
+          <span>三年级奥数：鸡兔同笼抬脚魔法 · 共 2 章 8 镜 (02:15)</span>
+        </div>
+      </div>
+      <div class="top-right">
+        <div class="station-pill">
+          <span class="dot-live"></span>
+          <span>国内站 cn.aitoken.tools</span>
+        </div>
+        <div class="wallet-bar">
+          <span>可用 <span class="wallet-val">¥186.40</span></span>
+          <span style="color:#52525b">|</span>
+          <div class="budget-mini">
+            <span>本片 ¥4.85 / 限额 ¥20</span>
+            <div class="budget-track"><div class="budget-fill"></div></div>
+          </div>
+        </div>
+        <button class="btn-export">🎞️ 一键导出成片 (.MP4 + .SRT)</button>
+      </div>
+    </header>
+
+    <!-- 3-Column Studio -->
+    <div class="workspace">
+      <!-- Left: Asset Vault & Saved Deliverables -->
+      <aside class="col-left">
+        <div class="seg-tabs">
+          <div class="seg-tab active">本片素材 (3)</div>
+          <div class="seg-tab">常驻IP库</div>
+          <div class="seg-tab">赛道模板</div>
+        </div>
+
+        <div class="dropzone">
+          <div class="dropzone-title">＋ 拖拽上传图片 / 参考视频 / 录音</div>
+          <div class="dropzone-sub">直连本地高速通道 · 自动同步 /v1/assets<br/>首帧图支持 16:9 / 9:16 安全裁切预览</div>
+        </div>
+
+        <div class="sec-label">
+          <span>已绑定视觉与声音锚点</span>
+          <span style="color:#6ee7b7">SHA256 去重复用</span>
+        </div>
+
+        <div class="asset-list">
+          <div class="asset-item locked">
+            <div class="asset-thumb thumb-owl">🦉</div>
+            <div class="asset-meta">
+              <div class="asset-name">猫头鹰数学博士_定妆图.png</div>
+              <div class="asset-tags">
+                <span class="mini-tag orange">主角锚点</span>
+                <span class="mini-tag ok">✓ asset_01J9 就绪</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="asset-item">
+            <div class="asset-thumb thumb-wav">🎙️</div>
+            <div class="asset-meta">
+              <div class="asset-name">王老师温暖讲题音色_8s.wav</div>
+              <div class="asset-tags">
+                <span class="mini-tag purple">Colab 克隆音色</span>
+                <span class="mini-tag ok">✓ 全片锁音色</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="asset-item">
+            <div class="asset-thumb thumb-cup">📐</div>
+            <div class="asset-meta">
+              <div class="asset-name">课本第32页原题插图.jpg</div>
+              <div class="asset-tags">
+                <span class="mini-tag">16:9 Adaptive 已裁切</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="export-card">
+          <div class="export-card-title">
+            <span>💾 本地归档与成片交付箱</span>
+            <span style="color:#6ee7b7;font-size:10px">永久防过期</span>
+          </div>
+          <div class="export-row">
+            <span>鸡兔同笼_第1章试拍_1080p.mp4</span>
+            <span class="link-btn">Finder定位 ↗</span>
+          </div>
+          <div class="export-row">
+            <span>纯净无字幕母片 + 外挂字幕.srt</span>
+            <span class="link-btn">另存桌面 ⬇</span>
+          </div>
+          <div class="export-row">
+            <span>全部镜头原始分片 (8 Takes)</span>
+            <span class="link-btn">打开目录 📂</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Center: Video Stage + Storyboard -->
+      <main class="col-center">
+        <section class="stage-box">
+          <div class="stage-top">
+            <div class="stage-title">
+              <span style="color:#fb923c">● 镜头 02 预览</span>
+              <span>吹哨抬脚魔法演绎</span>
+              <span class="take-pill">Take 2/2 ★ 当前选用</span>
+            </div>
+            <div class="stage-actions">
+              <span class="btn-ghost-sm">📐 16:9 字幕安全框</span>
+              <span class="btn-ghost-sm">⬇ 单独保存本镜</span>
+              <span class="btn-upgrade">✨ 480p样片满意 &rarr; 直升1080p (¥1.52)</span>
+            </div>
+          </div>
+
+          <div class="video-canvas">
+            <svg class="scene-art" viewBox="0 0 800 368" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#1d4ed8" />
+                  <stop offset="60%" stop-color="#38bdf8" />
+                  <stop offset="100%" stop-color="#bae6fd" />
+                </linearGradient>
+                <linearGradient id="grass" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#4ade80" />
+                  <stop offset="100%" stop-color="#15803d" />
+                </linearGradient>
+              </defs>
+              <rect width="800" height="245" fill="url(#sky)" />
+              <circle cx="680" cy="68" r="36" fill="#fef08a" opacity="0.9" />
+              <ellipse cx="400" cy="285" rx="490" ry="110" fill="url(#grass)" />
+              <!-- Owl Professor illustration -->
+              <ellipse cx="215" cy="195" rx="52" ry="62" fill="#78350f" />
+              <ellipse cx="215" cy="205" rx="36" ry="42" fill="#fde68a" />
+              <circle cx="197" cy="172" r="16" fill="#ffffff" stroke="#fbbf24" stroke-width="3" />
+              <circle cx="233" cy="172" r="16" fill="#ffffff" stroke="#fbbf24" stroke-width="3" />
+              <circle cx="199" cy="172" r="6" fill="#0f172a" />
+              <circle cx="231" cy="172" r="6" fill="#0f172a" />
+              <polygon points="215,178 207,190 223,190" fill="#f97316" />
+              <polygon points="175,136 255,136 235,122 195,122" fill="#1e293b" />
+              <!-- Cute Chickens sitting & Rabbits standing on 2 legs -->
+              <circle cx="430" cy="232" r="24" fill="#facc15" />
+              <circle cx="438" cy="224" r="4" fill="#0f172a" />
+              <polygon points="452,228 463,233 452,238" fill="#ea580c" />
+              <text x="430" y="196" text-anchor="middle" fill="#fef08a" font-size="13" font-weight="700">小鸡坐下 (0只脚着地)</text>
+
+              <ellipse cx="585" cy="212" rx="24" ry="34" fill="#ffffff" />
+              <ellipse cx="576" cy="162" rx="7" ry="22" fill="#ffffff" stroke="#fbcfe8" stroke-width="3" />
+              <ellipse cx="594" cy="162" rx="7" ry="22" fill="#ffffff" stroke="#fbcfe8" stroke-width="3" />
+              <circle cx="592" cy="202" r="4" fill="#dc2626" />
+              <rect x="574" y="244" width="7" height="16" rx="3" fill="#ffffff" />
+              <rect x="589" y="244" width="7" height="16" rx="3" fill="#ffffff" />
+              <text x="585" y="132" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="700">小兔后腿站立 (剩2只脚!)</text>
+            </svg>
+            <div class="safe-guide"></div>
+            <div class="badge-overlay-tl">
+              <span class="glass-chip">Seedance 2.5 · 全模态锁图锁音</span>
+              <span class="glass-chip draft">480p 样片模式 · 本镜仅 ¥0.38</span>
+            </div>
+            <div class="subtitle-bar">
+              “假如吹一声口哨，让每只动物都<span class="subtitle-hl">抬起 2 只脚</span>——站着的就全是小兔子啦！”
+            </div>
+          </div>
+
+          <div class="player-controls">
+            <div class="play-circle">▶</div>
+            <span class="time-code">00:18 / 02:15</span>
+            <div class="scrubber"><div class="scrubber-fill"></div></div>
+            <span class="btn-ghost-sm">▶ 全片无缝连播预览</span>
+            <span class="btn-ghost-sm">🔊 ASS精准字幕：开启</span>
+          </div>
+        </section>
+
+        <!-- Bottom Storyboard Strip -->
+        <section class="storyboard-panel">
+          <div class="chapter-bar">
+            <div class="chapter-tabs">
+              <span class="chap-pill active">第 1 章：情境引入与抬脚魔法 (4 镜 · 56s)</span>
+              <span class="chap-pill">第 2 章：公式总结与变式闯关 (4 镜 · 79s)</span>
+              <span class="chap-pill">＋ 新增章节</span>
+            </div>
+            <span style="font-size:10.5px;color:#94a3b8;white-space:nowrap">悬停静音预览 · 单镜局部精修</span>
+          </div>
+
+          <div class="shot-grid">
+            <div class="shot-card">
+              <div class="shot-preview sp-1">
+                <div class="shot-top-row">
+                  <span class="shot-num">#01</span>
+                  <span class="shot-kind-ai">AI视频</span>
+                </div>
+                <div class="shot-bottom-row">
+                  <span>12s · 1080p</span>
+                  <span style="color:#6ee7b7">✓ 已完成</span>
+                </div>
+              </div>
+              <div class="shot-desc">农场清晨点名：35个头、94只脚引发悬念提问</div>
+              <div class="shot-foot">
+                <span style="color:#a1a1aa">Take 1/1</span>
+                <span style="color:#fde68a">¥1.45</span>
+              </div>
+            </div>
+
+            <div class="shot-card selected">
+              <div class="shot-preview sp-2">
+                <div class="shot-top-row">
+                  <span class="shot-num">#02</span>
+                  <span class="shot-kind-ai">AI样片</span>
+                </div>
+                <div class="shot-bottom-row">
+                  <span>15s · 480p</span>
+                  <span style="color:#fef08a">★ 待升1080p</span>
+                </div>
+              </div>
+              <div class="shot-desc">猫头鹰博士吹哨，小鸡坐下、小兔双腿站立趣味动画</div>
+              <div class="shot-foot">
+                <span style="color:#fdba74">Take 2/2</span>
+                <span style="color:#fde68a">¥0.38</span>
+              </div>
+            </div>
+
+            <div class="shot-card">
+              <div class="shot-preview sp-3">
+                <div class="shot-top-row">
+                  <span class="shot-num">#03</span>
+                  <span class="shot-kind-code">代码板书</span>
+                </div>
+                <div class="shot-bottom-row">
+                  <span>16s · 60fps</span>
+                  <span style="color:#6ee7b7">✓ 秒级直出</span>
+                </div>
+              </div>
+              <div class="shot-desc">分步高亮竖式推导：94 - 35×2 = 24只脚 &rarr; 兔子12只</div>
+              <div class="shot-foot">
+                <span style="color:#6ee7b7">零误差公式</span>
+                <span style="color:#6ee7b7">¥0.00 免费</span>
+              </div>
+            </div>
+
+            <div class="shot-card">
+              <div class="shot-preview sp-4">
+                <div class="shot-top-row">
+                  <span class="shot-num">#04</span>
+                  <span class="shot-kind-ai">AI视频</span>
+                </div>
+                <div class="shot-bottom-row">
+                  <span>13s · 720p</span>
+                  <span style="color:#38bdf8">↻ 生成中 68%</span>
+                </div>
+              </div>
+              <div class="shot-desc">12只兔子与23只小鸡欢呼庆祝，引出记忆顺口溜</div>
+              <div class="shot-foot">
+                <span style="color:#94a3b8">预计 18s</span>
+                <span style="color:#94a3b8">冻结 ¥0.92</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Right: 5D Structured Prompt & Script Inspector -->
+      <aside class="col-right">
+        <div class="insp-head">
+          <div class="insp-title">🎯 镜头 #02 五维精修台</div>
+          <div class="view-toggle">
+            <span class="vt-item active">卡片视图</span>
+            <span class="vt-item">Prompt源码</span>
+          </div>
+        </div>
+
+        <div class="dim-block">
+          <div class="dim-label">
+            <span>1. 锁定参考资产（防变脸/锁音色）</span>
+            <span class="dim-sub">全模态 Reference</span>
+          </div>
+          <div class="anchor-chips">
+            <span class="anchor-chip">🦉 猫头鹰数学博士.png</span>
+            <span class="anchor-chip voice">🎙️ 王老师克隆音色</span>
+          </div>
+        </div>
+
+        <div class="dim-block">
+          <div class="dim-label">
+            <span>2. 画面动作演变（物理细节）</span>
+            <span class="dim-sub">清晰无歧义</span>
+          </div>
+          <div class="prompt-box">
+            猫头鹰博士吹响金色口哨，草地上的小鸡齐刷刷抬起两只脚一屁股坐到草地上；白兔抬起两只前爪，稳稳用后腿站立并欢快招手。
+          </div>
+        </div>
+
+        <div class="dim-block">
+          <div class="dim-label">
+            <span>3. 视觉风格与景别运镜</span>
+            <span class="dim-sub">一键胶囊切换</span>
+          </div>
+          <div class="style-pills">
+            <span class="style-pill on">皮克斯 3D 卡通</span>
+            <span class="style-pill on">中景平视缓推</span>
+            <span class="style-pill on">明亮清晨草地</span>
+            <span class="style-pill">吉卜力水彩</span>
+          </div>
+        </div>
+
+        <div class="dim-block hl-script">
+          <div class="dim-label">
+            <span style="color:#fef08a">4. 口播台词与精准字幕（音画字三合一）</span>
+            <span style="color:#6ee7b7;font-size:10px">✓ 同步ASS字幕</span>
+          </div>
+          <div class="prompt-box" style="border-color:rgba(250,204,21,0.25)">
+            “假如吹一声口哨，让每只动物都抬起 2 只脚——站着的就全是小兔子啦！”
+          </div>
+        </div>
+
+        <div class="dim-block">
+          <div class="dim-label">
+            <span>5. 模型档位与防废片锁</span>
+            <span class="dim-sub">seedance-2.5</span>
+          </div>
+          <div class="lock-row">
+            <span>🚫 禁止画面原生乱码字/水印</span>
+            <span style="color:#10b981;font-weight:700">已锁定开启</span>
+          </div>
+          <div class="lock-row">
+            <span>🔊 环境音效（口哨声+欢快草地轻音乐）</span>
+            <span style="color:#10b981;font-weight:700">自动配音</span>
+          </div>
+        </div>
+
+        <div class="insp-footer">
+          <div class="btn-ai-chat">💬 挂载到对话让AI改镜</div>
+          <div class="btn-reroll">🔄 局部重拍 (¥0.38)</div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Antigravity Video Studio">
+  <defs>
+    <linearGradient id="avt-bg" x1="14" y1="14" x2="114" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f97316"/>
+      <stop offset="52%" stop-color="#ec4899"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+    <linearGradient id="avt-sheen" x1="16" y1="14" x2="96" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#090b10" stop-opacity="0.18"/>
+    </linearGradient>
+  </defs>
+  <!-- 10% safe margin on all sides (13px inset) -->
+  <rect x="13" y="13" width="102" height="102" rx="24" fill="url(#avt-bg)"/>
+  <rect x="13" y="13" width="102" height="102" rx="24" fill="url(#avt-sheen)" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/>
+
+  <!-- Director viewfinder brackets -->
+  <path d="M32 45 V34 H43" fill="none" stroke="#ffffff" stroke-opacity="0.88" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 45 V34 H85" fill="none" stroke="#ffffff" stroke-opacity="0.88" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M32 83 V94 H43" fill="none" stroke="#ffffff" stroke-opacity="0.88" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 83 V94 H85" fill="none" stroke="#ffffff" stroke-opacity="0.88" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Cinema play prism + spark -->
+  <path d="M52 45.5 L83 64 L52 82.5 Z" fill="#ffffff" stroke="#ffffff" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="88" cy="41" r="4.5" fill="#fef08a"/>
+</svg>
