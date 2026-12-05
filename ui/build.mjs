@@ -77,5 +77,34 @@ if (verifyOnly) {
     console.error("[avt-ui] ERROR: Output verification failed.");
     process.exit(1);
   }
+
+  // Strict zero-emoji regression check across all UI source files (v0.3.0 Studio Design System)
+  const srcRoot = path.join(__dirname, "src");
+  const emojiRegex = /(\p{Extended_Pictographic}|\uFE0F|[\u{1F1E6}-\u{1F1FF}]|[\u2600-\u27BF])/gu;
+  const violations = [];
+  function walk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
+        const text = fs.readFileSync(full, "utf8");
+        const lines = text.split("\n");
+        lines.forEach((line, i) => {
+          const matches = line.match(emojiRegex);
+          if (matches) {
+            violations.push(`${path.relative(__dirname, full)}:${i + 1} -> ${matches.join(" ")}`);
+          }
+        });
+      }
+    }
+  }
+  walk(srcRoot);
+  if (violations.length > 0) {
+    console.error("[avt-ui] ERROR: Decorative Unicode emoji/pictograph found in UI source:");
+    for (const v of violations) console.error("  " + v);
+    process.exit(1);
+  }
+  console.log("[avt-ui] Zero-emoji check PASSED (0 decorative emojis across ui/src).");
   console.log("[avt-ui] Bundle integrity check PASSED.");
 }

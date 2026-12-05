@@ -395,7 +395,10 @@ class ProjectManager:
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.index_path = self.data_dir / "projects_index.json"
-        self.default_projects_root = Path(default_projects_root) if default_projects_root else Path.cwd() / "avt-projects"
+        self._has_custom_projects_root = default_projects_root is not None
+        self.default_projects_root = (
+            Path(default_projects_root) if default_projects_root else (Path.home() / "avt-projects")
+        )
         self._lock = threading.RLock()
         self._cancel_events: dict[str, asyncio.Event] = {}
         self._active_tasks: dict[str, dict[str, str]] = {}  # project_id -> {shot_id: task_id}
@@ -412,30 +415,84 @@ class ProjectManager:
     def _save_index(self, entries: list[dict[str, Any]]) -> None:
         atomic_write_json(self.index_path, entries[:30])
 
+    @staticmethod
+    def _build_project_listing_entry(data: dict[str, Any], pdir: Path) -> dict[str, Any]:
+        chapters = data.get("chapters") or []
+        shot_count = sum(len(ch.get("shots") or []) for ch in chapters)
+        succeeded_shots = sum(
+            1
+            for ch in chapters
+            for sh in (ch.get("shots") or [])
+            if sh.get("status") == "succeeded"
+        )
+        return {
+            "project_id": str(data.get("project_id") or pdir.name),
+            "slug": str(data.get("slug") or pdir.name),
+            "title": str(data.get("title") or pdir.name),
+            "track": str(data.get("track") or "education"),
+            "aspect_ratio": str(data.get("aspect_ratio") or "16:9"),
+            "shot_count": shot_count,
+            "succeeded_shots": succeeded_shots,
+            "updated_at": str(data.get("updated_at") or ""),
+            "total_cost": round(float(data.get("charged_amount") or 0.0), 4),
+            "project_dir": str(pdir.resolve()),
+        }
+
     def register_in_index(self, project: dict[str, Any], project_dir: Path) -> None:
         with self._lock:
             entries = [e for e in self._load_index() if e.get("project_id") != project["project_id"]]
-            entries.insert(
-                0,
-                {
-                    "project_id": project["project_id"],
-                    "slug": project["slug"],
-                    "title": project["title"],
-                    "track": project.get("track", "education"),
-                    "project_dir": str(project_dir.resolve()),
-                    "updated_at": project.get("updated_at", _utc_now_iso()),
-                },
-            )
+            entries.insert(0, self._build_project_listing_entry(project, project_dir))
             self._save_index(entries)
 
-    def list_projects(self) -> list[dict[str, Any]]:
+    def list_projects(
+        self,
+        *,
+        scan_disk: bool = True,
+        track: str | None = None,
+        limit: int = 30,
+    ) -> list[dict[str, Any]]:
+        """Return recent & discovered projects across the index and default projects root."""
         with self._lock:
-            valid = []
+            by_dir: dict[str, dict[str, Any]] = {}
+
+            def _ingest(pdir: Path) -> None:
+                pjson = pdir / "project.json"
+                if not pjson.exists():
+                    return
+                resolved = str(pdir.resolve())
+                if resolved in by_dir:
+                    return
+                try:
+                    data = json.loads(pjson.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        by_dir[resolved] = self._build_project_listing_entry(data, pdir)
+                except Exception:
+                    return
+
+            # 1. Registered index entries first
             for e in self._load_index():
-                pdir = Path(e["project_dir"])
-                if (pdir / "project.json").exists():
-                    valid.append(e)
-            return valid
+                raw_dir = e.get("project_dir")
+                if raw_dir:
+                    _ingest(Path(raw_dir))
+
+            # 2. Scan default_projects_root (and cwd/avt-projects when running with default root)
+            if scan_disk:
+                roots = [self.default_projects_root]
+                if not self._has_custom_projects_root:
+                    cwd_root = Path.cwd() / "avt-projects"
+                    if cwd_root.resolve() != self.default_projects_root.resolve():
+                        roots.append(cwd_root)
+                for root in roots:
+                    if root.exists() and root.is_dir():
+                        for child in sorted(root.iterdir()):
+                            if child.is_dir():
+                                _ingest(child)
+
+            results = list(by_dir.values())
+            if track:
+                results = [r for r in results if r.get("track") == track]
+            results.sort(key=lambda r: str(r.get("updated_at") or ""), reverse=True)
+            return results[: max(1, int(limit))]
 
     def resolve_project_dir(self, project_id_or_dir: str | None = None) -> Path:
         if project_id_or_dir:

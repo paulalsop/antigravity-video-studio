@@ -27,15 +27,23 @@ async def test_mcp_tool_registration_and_ui_metadata(tmp_path: Path) -> None:
         # Verify all required Model-visible tools exist
         required_model_tools = {
             "open_video_studio",
+            "avt_list_projects",
+            "avt_doctor",
             "avt_status",
             "avt_login",
             "avt_guardrails",
             "avt_create_project",
+            "avt_validate_storyboard",
             "avt_prepare_anchor",
+            "avt_update_shot",
             "avt_render_motion_shot",
+            "avt_preview_animatic",
             "avt_run_shots",
+            "avt_cancel_run",
             "avt_upgrade_draft",
+            "avt_extract_frame",
             "avt_compose_video",
+            "avt_cost_ledger",
             "avt_colab_voice_script",
         }
         assert required_model_tools.issubset(by_name.keys())

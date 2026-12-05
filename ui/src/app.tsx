@@ -2,6 +2,22 @@ import { render } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { AssetVault } from "./components/AssetVault";
+import {
+  AvtMark,
+  IconActivity,
+  IconCheck,
+  IconClose,
+  IconExport,
+  IconExternalLink,
+  IconFilm,
+  IconLedger,
+  IconLock,
+  IconMoon,
+  IconRefresh,
+  IconShield,
+  IconSun,
+  IconTrash,
+} from "./components/Icons";
 import { PromptInspector } from "./components/PromptInspector";
 import { StageMonitor } from "./components/StageMonitor";
 import { StoryboardDeck } from "./components/StoryboardDeck";
@@ -17,9 +33,9 @@ import type {
 } from "./types";
 
 const TRACK_LABELS: Record<string, string> = {
-  education: "教育精品课",
-  ecommerce: "商品带货广告",
-  game_cg: "游戏 CG 过场",
+  education: "教育课",
+  ecommerce: "商品广告",
+  game_cg: "游戏 CG",
 };
 
 function parseToolPayload(result: unknown): Record<string, unknown> | null {
@@ -40,6 +56,55 @@ function getUrlParams(): URLSearchParams {
   } catch {
     return new URLSearchParams();
   }
+}
+
+function formatDirectorChangeOrder(
+  project: StudioSnapshot["active_project"],
+  shot: Shot,
+  draft: Record<string, unknown>
+): string {
+  const diffs: string[] = [];
+  const checkField = (key: keyof Shot, label: string) => {
+    if (!(key in draft)) return;
+    const prev = JSON.stringify(shot[key] ?? "");
+    const next = JSON.stringify(draft[key] ?? "");
+    if (prev !== next) {
+      const valStr = Array.isArray(draft[key]) ? (draft[key] as string[]).join(" / ") : String(draft[key] ?? "");
+      diffs.push(`- ${label} (${String(key)}): ${valStr}`);
+    }
+  };
+
+  checkField("action_prompt", "画面动作");
+  checkField("dialogue", "配音与字幕");
+  checkField("style_tags", "视觉风格");
+  checkField("camera", "景别运镜");
+  checkField("lighting", "光影氛围");
+  checkField("model", "生成模型");
+  checkField("draft", "480p样片");
+  checkField("anchor_ids", "参考锚点");
+  checkField("sfx_prompt", "音效配乐");
+
+  const shotCode = `S${String(shot.index).padStart(2, "0")}`;
+  const boundAnchors = ((draft.anchor_ids as string[]) || shot.anchor_ids || []).join(", ") || "无";
+  const lines = [
+    `[AVT 导演修改单]`,
+    `project_dir: ${project?.project_dir || ""}`,
+    `project_id: ${project?.project_id || ""}`,
+    `shot_id: ${shot.shot_id} (${shotCode} · ${shot.title} · ${shot.kind} · ${Math.round(shot.duration)}s)`,
+  ];
+
+  if (diffs.length > 0) {
+    lines.push("改动字段:");
+    lines.push(...diffs);
+  } else {
+    lines.push(`当前动作: ${String(draft.action_prompt || shot.action_prompt || "(空)")}`);
+    lines.push(`当前台词: ${String(draft.dialogue || shot.dialogue || "(空)")}`);
+  }
+
+  lines.push(
+    `预期效果: 保持绑定锚点 (${boundAnchors}) 与字幕同步一致，确认修改后请调用 avt_update_shot(project_id="${project?.project_id || ""}", shot_id="${shot.shot_id}", updates={...}) 并执行 avt_run_shots(shot_ids=["${shot.shot_id}"], force_reroll=True)。`
+  );
+  return lines.join("\n");
 }
 
 function StudioApp() {
@@ -83,7 +148,7 @@ function StudioApp() {
     setToast({ msg, tone });
     setTimeout(() => {
       setToast((cur) => (cur?.msg === msg ? null : cur));
-    }, 3600);
+    }, 3400);
   }, []);
 
   useEffect(() => {
@@ -123,7 +188,7 @@ function StudioApp() {
   const callTool = useCallback(async (name: string, args: Record<string, unknown> = {}) => {
     const app = appRef.current;
     if (!app) {
-      throw new Error("MCP App host is not connected.");
+      throw new Error("MCP App 服务未连接");
     }
     const res = await app.callServerTool({ name, arguments: args });
     const data = parseToolPayload(res);
@@ -163,7 +228,7 @@ function StudioApp() {
       return;
     }
 
-    const app = new App({ name: "Antigravity Video Studio", version: "0.2.0" });
+    const app = new App({ name: "Antigravity Video Studio", version: "0.3.0" });
     appRef.current = app;
 
     app.ontoolresult = (params) => {
@@ -202,7 +267,6 @@ function StudioApp() {
         refreshStudio(true);
       })
       .catch(() => {
-        // Standalone browser preview fallback
         setConnected(false);
         applySnapshot(buildDemoSnapshot({ unauth: urlParams.get("view") === "unauth" }));
       });
@@ -235,9 +299,9 @@ function StudioApp() {
           if (nextSess.status === "completed") {
             if (res?.snapshot) applySnapshot(res.snapshot as StudioSnapshot);
             setShowAuthModal(false);
-            notify("一键网页授权成功，API Key 已以 0600 权限本地原子落盘", "ok");
+            notify("网页授权已完成，密钥已本地加密落盘", "ok");
           } else if (nextSess.status === "expired" || nextSess.status === "error") {
-            notify(`授权会话结束：${nextSess.error || nextSess.status}`, "error");
+            notify(`授权会话已结束：${nextSess.error || nextSess.status}`, "error");
           }
         }
       } catch {
@@ -259,24 +323,6 @@ function StudioApp() {
     }
     return project.chapters[0]?.shots[0] || null;
   }, [project, selectedShotId]);
-
-  const totalShots = useMemo(
-    () => (project ? project.chapters.reduce((n, c) => n + c.shots.length, 0) : 0),
-    [project]
-  );
-
-  const totalDuration = useMemo(
-    () =>
-      project
-        ? Math.round(
-            project.chapters.reduce(
-              (acc, c) => acc + c.shots.reduce((s, sh) => s + (sh.duration || 0), 0),
-              0
-            )
-          )
-        : 0,
-    [project]
-  );
 
   const budgetLimit =
     project?.budget_limit ||
@@ -300,7 +346,6 @@ function StudioApp() {
     snapshot.quota.available_balance <= balanceFloor * 1.15;
   const isBudgetHigh = budgetPct >= 85;
 
-  // Detected station preview while typing API Key
   const typedKeyStation = useMemo<StationId | null>(() => {
     const trimmed = apiKeyInput.trim();
     if (trimmed.length < 4) return null;
@@ -317,7 +362,7 @@ function StudioApp() {
       if (res?.snapshot) applySnapshot(res.snapshot as StudioSnapshot);
       setApiKeyInput("");
       setShowAuthModal(false);
-      notify("API Key 已以 0600 权限原子保存，双站自动路由已生效", "ok");
+      notify("密钥已安全保存并自动路由", "ok");
     } catch (err) {
       notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
@@ -335,7 +380,8 @@ function StudioApp() {
           ok: true,
           station: stationChoice,
           station_label: stationChoice === "cn" ? "国内站 cn.aitoken.tools" : "国际站 aitoken.tools",
-          api_base: stationChoice === "cn" ? "https://cn-api.aitoken.tools/v1" : "https://api.aitoken.tools/v1",
+          api_base:
+            stationChoice === "cn" ? "https://cn-api.aitoken.tools/v1" : "https://api.aitoken.tools/v1",
           latency_ms: 38.4,
           currency: stationChoice === "cn" ? "CNY" : "USD",
           available_balance: 186.4,
@@ -343,13 +389,13 @@ function StudioApp() {
           models_count: 12,
         });
         setBusyAction(null);
-      }, 180);
+      }, 160);
       return;
     }
     try {
       const res = await callTool("app_test_connectivity", { station: stationChoice });
       setConnResult(res as unknown as ConnectivityResult);
-      notify("连通性测试通过，密钥有效", "ok");
+      notify("连通性测试通过", "ok");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setConnError(msg);
@@ -374,7 +420,7 @@ function StudioApp() {
         project_id: project?.project_id,
       });
       setDoctorReport(res as unknown as DoctorReport);
-      if (autoCleanupTmp) notify("已完成环境体检与临时文件清理", "ok");
+      if (autoCleanupTmp) notify("临时文件已清理", "ok");
     } catch (err) {
       notify(`体检失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
@@ -394,7 +440,7 @@ function StudioApp() {
         } catch {
           window.open(sess.auth_url, "_blank", "noopener");
         }
-        notify("已打开浏览器授权页，确认后将自动回调连接");
+        notify("已在浏览器打开授权页");
       }
     } catch (err) {
       notify(`启动授权失败：${err instanceof Error ? err.message : String(err)}`, "error");
@@ -412,7 +458,7 @@ function StudioApp() {
     try {
       const res = await callTool("app_switch_station", { station: sid });
       if (res?.snapshot) applySnapshot(res.snapshot as StudioSnapshot);
-      notify(`已切换至 ${sid === "cn" ? "CN · cn-api (CNY ¥)" : "Global · api (USD $)"}`, "ok");
+      notify(`已切换至${sid === "cn" ? "国内站 (CNY)" : "国际站 (USD)"}`, "ok");
     } catch (err) {
       notify(`切换失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
@@ -430,7 +476,7 @@ function StudioApp() {
       });
       await refreshStudio(false, project?.project_id);
       setShowGuardModal(false);
-      notify("预算护栏规则已保存", "ok");
+      notify("预算护栏已保存", "ok");
     } catch (err) {
       notify(`更新失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
@@ -443,9 +489,9 @@ function StudioApp() {
     try {
       const res = await callTool("app_select_project", { template_id: templateId });
       if (res?.snapshot) applySnapshot(res.snapshot as StudioSnapshot);
-      notify("已载入赛道模板分镜骨架", "ok");
+      notify("已载入模板分镜", "ok");
     } catch (err) {
-      notify(`载入模板失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      notify(`载入失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setBusyAction(null);
     }
@@ -462,7 +508,7 @@ function StudioApp() {
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify("已保存五维提示词与联动字幕", "ok");
+      notify("镜头参数已保存", "ok");
     } catch (err) {
       notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
@@ -486,7 +532,7 @@ function StudioApp() {
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify("新 Take 生成完毕，全部历史版本已保留", "ok");
+      notify("新 Take 已生成并保留历史版本", "ok");
     } catch (err) {
       notify(`重拍失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
@@ -510,7 +556,7 @@ function StudioApp() {
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify("480p 样片已通过原种子无损直升 1080p 成片", "ok");
+      notify("已无损升级至 1080p", "ok");
     } catch (err) {
       notify(`升级失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
@@ -532,7 +578,7 @@ function StudioApp() {
         })),
       };
       setSnapshot((prev) => (prev ? { ...prev, active_project: updated } : prev));
-      notify(`已切换当前选用为 Take #${takeNumber}`);
+      notify(`已切换至 Take ${takeNumber}`);
       return;
     }
     try {
@@ -544,7 +590,7 @@ function StudioApp() {
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify(`已切换镜头当前选用为 Take #${takeNumber}`, "ok");
+      notify(`已切换至 Take ${takeNumber}`, "ok");
     } catch (err) {
       notify(`切换失败：${err instanceof Error ? err.message : String(err)}`, "error");
     }
@@ -580,9 +626,9 @@ function StudioApp() {
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify(`已更新 Take #${takeNumber} 星标锁定状态`, "ok");
+      notify(`已更新 Take ${takeNumber} 星标`, "ok");
     } catch (err) {
-      notify(`星标操作失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      notify(`星标更新失败：${err instanceof Error ? err.message : String(err)}`, "error");
     }
   };
 
@@ -616,7 +662,7 @@ function StudioApp() {
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify("已通过拖拽更新镜头时间线顺序", "ok");
+      notify("时间线顺序已更新", "ok");
     } catch (err) {
       notify(`重排失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
@@ -634,7 +680,7 @@ function StudioApp() {
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify("已提取尾帧并绑定为下一镜首帧续接锚点", "ok");
+      notify("已提取尾帧并绑定至下一镜", "ok");
     } catch (err) {
       notify(`尾帧续接失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
@@ -653,9 +699,9 @@ function StudioApp() {
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify("已抽取高清封面 cover.jpg 并归档至交付箱", "ok");
+      notify("已抽取封面 cover.jpg", "ok");
     } catch (err) {
-      notify(`抽取封面失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      notify(`抽帧失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setBusyAction(null);
     }
@@ -672,9 +718,9 @@ function StudioApp() {
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify("$0 Animatic 粗剪预演片已合成，已归档至左下角交付箱", "ok");
+      notify("$0 预演片已合成，可在左栏交付区查看", "ok");
     } catch (err) {
-      notify(`预演合成失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      notify(`预演失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setBusyAction(null);
     }
@@ -688,7 +734,7 @@ function StudioApp() {
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify("已取消在途任务并释放冻结预算", "ok");
+      notify("已取消在途任务", "ok");
     } catch (err) {
       notify(`取消失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
@@ -709,7 +755,7 @@ function StudioApp() {
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify("FFmpeg 母带合成完成！成片、母片、.srt/.vtt 与高清封面已就绪", "ok");
+      notify("母带合成完成，成片与字幕已就绪", "ok");
     } catch (err) {
       notify(`合成失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
@@ -718,24 +764,15 @@ function StudioApp() {
   };
 
   const handleAttachToChat = async (shot: Shot, draftState: Record<string, unknown>) => {
-    const contextText = [
-      `[Antigravity Video Studio 镜头上下文挂载]`,
-      `工程: ${project?.title} (${project?.project_id}, ${project?.aspect_ratio})`,
-      `镜头: #${String(shot.index).padStart(2, "0")} ${shot.title} (${shot.shot_id}, ${shot.kind})`,
-      `当前动作描述: ${String(draftState.action_prompt || shot.action_prompt || "")}`,
-      `当前口播台词/字幕: ${String(draftState.dialogue || shot.dialogue || "")}`,
-      `视觉风格: ${((draftState.style_tags as string[]) || shot.style_tags || []).join(" / ")}`,
-      `请根据我接下来的自然语言要求局部精修此镜头，保持参考锚点与字幕同步一致。`,
-    ].join("\n");
-
+    const contextText = formatDirectorChangeOrder(project, shot, draftState);
     try {
       await appRef.current?.updateModelContext({
         content: [{ type: "text", text: contextText }],
       });
-      notify(`已将镜头 #${String(shot.index).padStart(2, "0")} 上下文挂载回对话`, "ok");
+      notify(`已发送 S${String(shot.index).padStart(2, "0")} 导演修改单给 AI`, "ok");
     } catch {
       await navigator.clipboard?.writeText(contextText).catch(() => {});
-      notify("已复制镜头上下文到剪贴板，可直接在对话中粘贴让 AI 局部改镜");
+      notify("已复制导演修改单到剪贴板，可粘贴发送给 AI");
     }
   };
 
@@ -768,7 +805,7 @@ function StudioApp() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: p }),
     });
-    notify("已在系统文件管理器中定位文件", "ok");
+    notify("已在文件管理器中定位", "ok");
   };
 
   const handleSaveCopy = async (p: string, filename: string) => {
@@ -780,161 +817,155 @@ function StudioApp() {
     });
     const data = await resp.json();
     if (data.ok) {
-      notify(`已另存至桌面：${filename}`, "ok");
+      notify(`已保存至桌面：${filename}`, "ok");
     }
   };
 
   const ledger = snapshot?.cost_ledger || null;
+  const stationLabel = snapshot?.auth?.station === "global" ? "国际站" : "国内站";
 
   return (
     <div class="app-shell">
-      {/* Top Bar */}
+      {/* Compact 44px Studio Topbar */}
       <header class="topbar">
         <div class="brand-group">
-          <div class="logo-mark">AVT</div>
-          <div class="brand-name">Antigravity Video Studio</div>
+          <div class="brand-wordmark">
+            <AvtMark size={20} />
+            <span class="brand-code">AVT</span>
+          </div>
           {project && (
-            <div class="proj-pill">
-              <span class="proj-badge">{TRACK_LABELS[project.track] || "视频工程"}</span>
-              <span class="proj-pill-title">
-                {project.title} · {project.chapters.length}章 {totalShots}镜 ({Math.floor(totalDuration / 60)}:{String(totalDuration % 60).padStart(2, "0")})
+            <>
+              <span class="crumb-sep">/</span>
+              <span class="project-title-text" title={project.title}>
+                {project.title}
               </span>
-            </div>
+              <span class="track-label">{TRACK_LABELS[project.track] || "视频工程"}</span>
+            </>
           )}
         </div>
 
         <div class="top-right">
-          {/* Station Auto-Routing Badge */}
+          {/* Station & Balance Readout */}
           <button
-            class={`station-pill ${snapshot?.auth?.authenticated ? snapshot.auth.station : "offline"}`}
+            class="station-btn"
             onClick={() => setShowAuthModal(true)}
-            title="点击切换国内站 cn-api / 国际站 api 或测试连通性"
+            title="连接站点与密钥配置"
           >
-            <span class={`dot-live ${snapshot?.auth?.authenticated ? "" : "offline"}`} />
-            <span>
-              {snapshot?.auth?.authenticated
-                ? snapshot.auth.station_short || (snapshot.auth.station === "cn" ? "CN · cn-api" : "Global · api")
-                : "未连接 · 配置密钥"}
-            </span>
+            <span class={`dot ${snapshot?.auth?.authenticated ? "ok" : "warn"}`} />
+            {snapshot?.auth?.authenticated ? (
+              <>
+                <span>{stationLabel}</span>
+                <span style={{ color: "var(--text-tertiary)" }}>·</span>
+                <span class="station-val mono">
+                  {snapshot.quota
+                    ? `${currencySymbol}${snapshot.quota.available_balance.toFixed(2)}`
+                    : "--"}
+                </span>
+              </>
+            ) : (
+              <span>未连接</span>
+            )}
           </button>
 
-          {/* Balance & Budget Watermark Bar */}
+          {/* Minimal Budget Progress Meter */}
           <button
-            class={`wallet-bar ${isNearFloor || isBudgetHigh ? "warn" : ""}`}
+            class={`budget-btn mono ${isNearFloor || isBudgetHigh ? "warn" : ""}`}
             onClick={() => setShowGuardModal(true)}
-            title="点击设置保底水位与单工程预算上限"
+            title="预算上限与保底水位设置"
           >
             <span>
-              余额{" "}
-              <span class="wallet-val tabular-num">
-                {snapshot?.quota
-                  ? `${currencySymbol}${snapshot.quota.available_balance.toFixed(2)}`
-                  : "--"}
-              </span>
+              {currencySymbol}
+              {spentAmount.toFixed(2)} / {currencySymbol}
+              {budgetLimit}
             </span>
-            <span style={{ opacity: 0.3 }}>|</span>
-            <div class="budget-mini tabular-num">
-              <span>
-                {currencySymbol}{spentAmount.toFixed(2)}/{currencySymbol}{budgetLimit}
-              </span>
-              <div class="budget-track">
-                <div
-                  class={`budget-fill ${budgetPct >= 90 ? "danger" : budgetPct >= 70 ? "warn" : ""}`}
-                  style={{ width: `${budgetPct}%` }}
-                />
-              </div>
+            <div class="budget-track">
+              <div
+                class={`budget-fill ${budgetPct >= 90 ? "danger" : budgetPct >= 70 ? "warn" : ""}`}
+                style={{ width: `${budgetPct}%` }}
+              />
             </div>
           </button>
 
-          <button
-            class="btn-icon"
-            onClick={() => handleRunDoctor(false)}
-            title="一键环境与连通性体检 (avt_doctor)"
-          >
-            🩺 体检
+          <span class="topbar-divider" />
+
+          <button class="btn-ghost" onClick={() => handleRunDoctor(false)} title="环境与连通性体检">
+            <IconActivity size={13} />
+            <span>体检</span>
           </button>
 
-          <button
-            class="btn-icon"
-            onClick={() => setShowLedgerModal(true)}
-            title="查看全工程成本账本明细"
-          >
-            💰 账本
+          <button class="btn-ghost" onClick={() => setShowLedgerModal(true)} title="工程成本账本">
+            <IconLedger size={13} />
+            <span>账本</span>
           </button>
 
           {project && (
             <button
-              class="btn-icon"
+              class="btn-ghost"
               disabled={busyAction !== null}
               onClick={handlePreviewAnimatic}
-              title="零成本合成全片分镜预演片 ($0 Animatic)"
+              title="生成 $0 预演片"
             >
-              {busyAction === "animatic" ? "⏳ 预演中..." : "🎬 $0预演"}
+              <IconFilm size={13} />
+              <span>{busyAction === "animatic" ? "预演中" : "预演"}</span>
             </button>
           )}
 
           <button
-            class="btn-icon"
+            class="btn-icon-only"
             onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-            title="切换影视暗黑 / 高雅亮白双主题"
+            title={theme === "dark" ? "切换至亮色模式" : "切换至暗色模式"}
+            aria-label="切换主题"
           >
-            {theme === "dark" ? "☀️" : "🌙"}
+            {theme === "dark" ? <IconSun size={14} /> : <IconMoon size={14} />}
           </button>
 
           <button
-            class="btn-export"
+            class="btn-primary"
             disabled={!project || busyAction !== null}
             onClick={handleCompose}
           >
-            {busyAction === "compose"
-              ? "⏳ FFmpeg 合成中..."
-              : "🎞️ 导出成片 (.MP4/.SRT/.VTT)"}
+            <IconExport size={13} />
+            <span>{busyAction === "compose" ? "合成中..." : "导出成片"}</span>
           </button>
         </div>
       </header>
 
-      {/* Friendly Unauthenticated Zero-Friction Onboarding Banner */}
+      {/* Slim 36px Unauthenticated Notice Strip */}
       {snapshot && !snapshot.auth.authenticated && (
-        <div class="unauth-banner">
-          <div class="unauth-text">
-            <strong>欢迎使用 Antigravity Video Studio</strong> — 当前未绑定 aitoken 密钥。您现在即可免费使用
-            <strong> 60fps 纯代码动效卡</strong> 与 <strong>$0 Animatic 预演</strong>；连接密钥后自动识别
-            <code>sk-cn-*</code>（国内站 CNY）与 <code>sk-*</code>（国际站 USD）。
+        <div class="unauth-strip">
+          <div class="unauth-strip-left">
+            <span class="dot warn" />
+            <span>未连接密钥 · 免费动效与 $0 预演已就绪</span>
           </div>
-          <div style={{ display: "flex", gap: "8px", flexShrink: 0 }}>
-            <button class="btn-export" onClick={() => setShowAuthModal(true)}>
-              🔐 立即配置 API Key / 一键登录
-            </button>
-            <button class="btn-icon" onClick={() => handleRunDoctor(false)}>
-              🩺 检查本机环境
-            </button>
-          </div>
+          <button class="btn-link accent" onClick={() => setShowAuthModal(true)}>
+            配置密钥
+          </button>
         </div>
       )}
 
-      {/* Compact Responsive Navigation Bar (Aux Pane narrow width) */}
+      {/* Narrow Aux Pane Underline Tab Bar */}
       <nav class="compact-nav">
         <button
-          class={`seg-tab ${compactTab === "stage" ? "active" : ""}`}
+          class={`compact-tab ${compactTab === "stage" ? "active" : ""}`}
           onClick={() => setCompactTab("stage")}
         >
-          🎬 监视器与分镜
+          监视器
         </button>
         <button
-          class={`seg-tab ${compactTab === "inspector" ? "active" : ""}`}
+          class={`compact-tab ${compactTab === "inspector" ? "active" : ""}`}
           onClick={() => setCompactTab("inspector")}
         >
-          🎯 五维精修台
+          精修
         </button>
         <button
-          class={`seg-tab ${compactTab === "vault" ? "active" : ""}`}
+          class={`compact-tab ${compactTab === "vault" ? "active" : ""}`}
           onClick={() => setCompactTab("vault")}
         >
-          📦 素材与交付箱
+          素材与交付
         </button>
       </nav>
 
-      {/* 3-Column Commercial Workspace */}
+      {/* Architectural 3-Column Hairline Split-Pane Workspace */}
       <div class="workspace" data-compact-tab={compactTab}>
         <AssetVault
           project={project}
@@ -964,6 +995,8 @@ function StudioApp() {
                 mediaBaseUrl={mediaBaseUrl}
                 busyAction={busyAction}
                 onSelectShot={setSelectedShotId}
+                onSelectTake={handleSelectTake}
+                onToggleTakeStar={handleToggleTakeStar}
                 onUpgradeDraft={handleUpgradeDraft}
                 onSaveCopy={handleSaveCopy}
                 onExtractCover={handleExtractCover}
@@ -987,27 +1020,25 @@ function StudioApp() {
               />
             </>
           ) : (
-            <div class="empty-stage-gallery">
-              <div style={{ fontSize: "34px" }}>🎬</div>
-              <h2 style={{ fontSize: "18px", fontWeight: 800 }}>
-                欢迎进入 Antigravity Video Studio
-              </h2>
-              <p style={{ color: "var(--text-muted)", maxWidth: "520px", fontSize: "12.5px" }}>
-                选一个成熟的三赛道开箱骨架即刻开拍，先用 $0 Animatic 预演审节奏，再按需跑 480p 样片直升 1080p。
-              </p>
+            <div class="empty-gallery">
+              <AvtMark size={32} />
+              <div class="empty-gallery-title">Antigravity Video Studio</div>
+              <div class="empty-gallery-sub">
+                选择一个赛道模板开始，或直接在对话中描述你的视频想法。
+              </div>
               <div class="empty-tpl-grid">
                 {(snapshot?.starter_templates || []).map((tpl) => (
                   <button
                     key={tpl.id}
-                    class="tpl-card"
+                    class="empty-tpl-card"
                     onClick={() => handleSelectTemplate(tpl.id)}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between" }}>
-                      <span class="proj-badge">{tpl.badge}</span>
-                      <span class="mini-tag">{tpl.aspect_ratio}</span>
+                    <div class="tpl-row-top">
+                      <span>{tpl.badge}</span>
+                      <span class="mono">{tpl.aspect_ratio}</span>
                     </div>
-                    <div style={{ fontWeight: 700, fontSize: "12.5px" }}>{tpl.title}</div>
-                    <div style={{ fontSize: "11px", color: "var(--text-muted)" }}>{tpl.subtitle}</div>
+                    <div class="tpl-row-title">{tpl.title}</div>
+                    <div class="tpl-row-sub">{tpl.subtitle}</div>
                   </button>
                 ))}
               </div>
@@ -1030,16 +1061,10 @@ function StudioApp() {
           />
         ) : (
           <aside class="col-right">
-            <div class="insp-title">🎯 五维提示词与音画字精修台</div>
-            <div class="dim-block" style={{ marginTop: "8px" }}>
-              <div class="dim-label">零抽卡四原则</div>
-              <div style={{ fontSize: "11.5px", color: "var(--text-muted)", lineHeight: 1.65 }}>
-                1. 先跑 $0 Animatic 预演确认节奏与口播时长<br />
-                2. 锁定定妆图 / 商品实物图锚点（SHA256 跨镜复用）<br />
-                3. 商业/CG 先跑 480p 样片确认，满意后原种子直升 1080p<br />
-                4. 公式推导与卖点价格用 60fps 纯代码动效卡，零费用零错字
-              </div>
+            <div class="insp-header">
+              <div class="insp-heading">镜头精修</div>
             </div>
+            <div class="empty-note">打开工程后，可在此精确调整参考锚点、画面动作、配音字幕与模型档位。</div>
           </aside>
         )}
       </div>
@@ -1048,105 +1073,125 @@ function StudioApp() {
       {showAuthModal && (
         <div class="modal-backdrop" onClick={() => setShowAuthModal(false)}>
           <div class="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div class="modal-title">
-              <span>🔐 双站连接、私密鉴权与连通性测试</span>
-              <button class="btn-icon" onClick={() => setShowAuthModal(false)}>✕</button>
-            </div>
-
-            <div class="seg-tabs" style={{ gridTemplateColumns: "1fr 1fr" }}>
-              <button
-                class={`seg-tab ${stationChoice === "cn" ? "active" : ""}`}
-                onClick={() => handleSwitchStation("cn")}
-              >
-                🇨🇳 国内站 cn-api (CNY ¥)
-              </button>
-              <button
-                class={`seg-tab ${stationChoice === "global" ? "active" : ""}`}
-                onClick={() => handleSwitchStation("global")}
-              >
-                🌐 国际站 api (USD $)
-              </button>
-            </div>
-
-            <div class="dim-block">
-              <div class="dim-label">
-                <span>通道一：私密粘贴 API Key（自动识别路由）</span>
-                {typedKeyStation && (
-                  <span class="mini-tag ok">
-                    自动识别：{typedKeyStation === "cn" ? "CN · cn-api" : "Global · api"}
-                  </span>
-                )}
+            <div class="modal-header">
+              <div class="modal-title">
+                <IconLock size={14} />
+                <span>站点连接与密钥</span>
               </div>
-              <input
-                type="password"
-                class="text-input"
-                placeholder="粘贴 sk-cn-... 或 sk-...（本地 0600 原子落盘，绝不暴露给 LLM）"
-                value={apiKeyInput}
-                onInput={(e) => setApiKeyInput((e.currentTarget as HTMLInputElement).value)}
-              />
-              <button
-                class="btn-export"
-                disabled={!apiKeyInput.trim() || busyAction !== null}
-                onClick={handleSaveApiKey}
-              >
-                🔒 私密保存并自动路由连接
+              <button class="btn-icon-only" onClick={() => setShowAuthModal(false)} aria-label="关闭">
+                <IconClose size={14} />
               </button>
             </div>
 
-            <div class="dim-block">
-              <div class="dim-label">通道二：浏览器一键登录授权（127.0.0.1 临时回调）</div>
-              <div style={{ fontSize: "11px", color: "var(--text-muted)" }}>
-                开启一次性随机 State 防重放回调监听，官网确认后自动落盘专用 Key。
+            <div class="modal-body">
+              <div class="seg-pair">
+                <button
+                  class={`seg-pair-btn ${stationChoice === "cn" ? "active" : ""}`}
+                  onClick={() => handleSwitchStation("cn")}
+                >
+                  国内站 cn-api (CNY)
+                </button>
+                <button
+                  class={`seg-pair-btn ${stationChoice === "global" ? "active" : ""}`}
+                  onClick={() => handleSwitchStation("global")}
+                >
+                  国际站 api (USD)
+                </button>
               </div>
-              <button
-                class="btn-ai-chat"
-                disabled={busyAction !== null}
-                onClick={handleStartBrowserAuth}
-              >
-                {authSession?.status === "pending"
-                  ? "⏳ 等待浏览器授权回调中..."
-                  : "🚀 打开浏览器一键授权"}
-              </button>
-            </div>
 
-            {snapshot?.auth?.authenticated && (
-              <div class="dim-block">
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                  <span style={{ color: "var(--accent-green)", fontSize: "11.5px", fontWeight: 600 }}>
-                    ✓ 已连接 {snapshot.auth.station_short || snapshot.auth.station} · {snapshot.auth.key_masked}
-                  </span>
-                  <div style={{ display: "flex", gap: "8px" }}>
-                    <button
-                      class="btn-icon"
-                      disabled={busyAction !== null}
-                      onClick={handleTestConnectivity}
-                    >
-                      {busyAction === "test_conn" ? "⏳ 测试中..." : "⚡ 测试连通性"}
-                    </button>
-                    <button
-                      class="link-btn"
-                      style={{ color: "#f87171" }}
-                      onClick={async () => {
-                        const res = await callTool("app_logout", { station: stationChoice });
-                        if (res?.snapshot) applySnapshot(res.snapshot as StudioSnapshot);
-                        setConnResult(null);
-                        notify("已退出当前站点登录");
-                      }}
-                    >
-                      退出
-                    </button>
-                  </div>
+              <div class="modal-section">
+                <div class="field-head">
+                  <span class="field-label">私密配置 API Key</span>
+                  {typedKeyStation && (
+                    <span class="field-meta mono">
+                      自动路由：{typedKeyStation === "cn" ? "国内站" : "国际站"}
+                    </span>
+                  )}
                 </div>
-                {connResult && (
-                  <div class="conn-badge ok tabular-num">
-                    ✓ 连通正常 · 延迟 {connResult.latency_ms}ms · 可用余额{" "}
-                    {connResult.currency === "USD" ? "$" : "¥"}
-                    {connResult.available_balance.toFixed(2)} · 可用模型 {connResult.models_count} 个
-                  </div>
-                )}
-                {connError && <div class="conn-badge err">✕ {connError}</div>}
+                <input
+                  type="password"
+                  class="studio-input mono"
+                  placeholder="输入 sk-cn-... 或 sk-..."
+                  value={apiKeyInput}
+                  onInput={(e) => setApiKeyInput((e.currentTarget as HTMLInputElement).value)}
+                />
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                  <span class="field-meta">本地 0600 权限存储，不会暴露给对话模型</span>
+                  <button
+                    class="btn-primary"
+                    disabled={!apiKeyInput.trim() || busyAction !== null}
+                    onClick={handleSaveApiKey}
+                  >
+                    保存密钥
+                  </button>
+                </div>
               </div>
-            )}
+
+              <div class="modal-section">
+                <div class="field-head">
+                  <span class="field-label">浏览器一键授权</span>
+                  <span class="field-meta">127.0.0.1 临时回调</span>
+                </div>
+                <button
+                  class="btn-subtle"
+                  disabled={busyAction !== null}
+                  onClick={handleStartBrowserAuth}
+                >
+                  <IconExternalLink size={13} />
+                  <span>{authSession?.status === "pending" ? "等待浏览器回调..." : "打开浏览器授权"}</span>
+                </button>
+              </div>
+
+              {snapshot?.auth?.authenticated && (
+                <div class="modal-section">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "11.5px" }}>
+                      <span class="dot ok" />
+                      <span>{stationLabel}</span>
+                      <span class="mono" style={{ color: "var(--text-tertiary)" }}>
+                        {snapshot.auth.key_masked}
+                      </span>
+                    </div>
+                    <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                      <button
+                        class="btn-subtle"
+                        disabled={busyAction !== null}
+                        onClick={handleTestConnectivity}
+                      >
+                        <IconRefresh size={12} />
+                        <span>{busyAction === "test_conn" ? "测试中" : "测速"}</span>
+                      </button>
+                      <button
+                        class="btn-link danger"
+                        onClick={async () => {
+                          const res = await callTool("app_logout", { station: stationChoice });
+                          if (res?.snapshot) applySnapshot(res.snapshot as StudioSnapshot);
+                          setConnResult(null);
+                          notify("已断开当前站点连接");
+                        }}
+                      >
+                        断开
+                      </button>
+                    </div>
+                  </div>
+                  {connResult && (
+                    <div class="conn-status mono">
+                      <span class="dot ok" />
+                      <span>
+                        延迟 {connResult.latency_ms}ms · 余额 {connResult.currency === "USD" ? "$" : "¥"}
+                        {connResult.available_balance.toFixed(2)} · {connResult.models_count} 个模型
+                      </span>
+                    </div>
+                  )}
+                  {connError && (
+                    <div class="conn-status">
+                      <span class="dot err" />
+                      <span>{connError}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -1155,64 +1200,86 @@ function StudioApp() {
       {showDoctorModal && (
         <div class="modal-backdrop" onClick={() => setShowDoctorModal(false)}>
           <div class="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
-            <div class="modal-title">
-              <span>🩺 AVT Studio 全链路环境体检（avt_doctor）</span>
-              <button class="btn-icon" onClick={() => setShowDoctorModal(false)}>✕</button>
+            <div class="modal-header">
+              <div class="modal-title">
+                <IconActivity size={14} />
+                <span>环境与连通性体检</span>
+              </div>
+              <button class="btn-icon-only" onClick={() => setShowDoctorModal(false)} aria-label="关闭">
+                <IconClose size={14} />
+              </button>
             </div>
 
-            {doctorReport ? (
-              <>
-                <div class="doctor-summary-bar">
-                  <span class={`doc-pill ${doctorReport.overall_status}`}>
-                    {doctorReport.overall_status === "healthy"
-                      ? "✓ 全部核心引擎健康就绪"
-                      : doctorReport.overall_status === "degraded"
-                      ? "⚠ 可运行（含优化建议）"
-                      : "✕ 发现阻塞项，请按提示修复"}
-                  </span>
-                  <span class="tabular-num" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
-                    通过 {doctorReport.passed} · 提醒 {doctorReport.warnings} · 失败 {doctorReport.failed}
-                  </span>
-                </div>
-
-                <div class="doctor-list">
-                  {doctorReport.checks.map((chk) => (
-                    <div key={chk.id} class={`doctor-row ${chk.status}`}>
-                      <span class={`doc-dot ${chk.status}`}>
-                        {chk.status === "pass" ? "✓" : chk.status === "warn" ? "!" : "✕"}
+            <div class="modal-body">
+              {doctorReport ? (
+                <>
+                  <div class="doctor-summary">
+                    <div class="doctor-summary-left">
+                      <span
+                        class={`dot ${
+                          doctorReport.overall_status === "healthy"
+                            ? "ok"
+                            : doctorReport.overall_status === "degraded"
+                            ? "warn"
+                            : "err"
+                        }`}
+                      />
+                      <span>
+                        {doctorReport.overall_status === "healthy"
+                          ? "全部核心引擎就绪"
+                          : doctorReport.overall_status === "degraded"
+                          ? "可运行，含优化提醒"
+                          : "存在阻塞项，请按提示处理"}
                       </span>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div class="doc-name">{chk.name}</div>
-                        <div class="doc-detail">{chk.detail}</div>
-                        {chk.fix_hint && <div class="doc-hint">修复建议：{chk.fix_hint}</div>}
-                      </div>
                     </div>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <div style={{ padding: "24px", textAlign: "center", color: "var(--text-muted)" }}>
-                ⏳ 正在执行 FFmpeg / 字体 / 磁盘 / 网关连通性体检...
-              </div>
-            )}
+                    <span class="mono" style={{ fontSize: "11px", color: "var(--text-secondary)" }}>
+                      通过 {doctorReport.passed} · 提醒 {doctorReport.warnings} · 失败 {doctorReport.failed}
+                    </span>
+                  </div>
 
-            <div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
+                  <div class="doctor-list">
+                    {doctorReport.checks.map((chk) => (
+                      <div key={chk.id} class="doctor-row">
+                        <span
+                          class={`dot doctor-row-dot ${
+                            chk.status === "pass" ? "ok" : chk.status === "warn" ? "warn" : "err"
+                          }`}
+                        />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div class="doc-name">{chk.name}</div>
+                          <div class="doc-detail">{chk.detail}</div>
+                          {chk.fix_hint && <div class="doc-hint">建议：{chk.fix_hint}</div>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <div style={{ padding: "28px", textAlign: "center", color: "var(--text-tertiary)" }}>
+                  正在检查 FFmpeg、字体、磁盘与网关连通性...
+                </div>
+              )}
+            </div>
+
+            <div class="modal-footer">
               <button
-                class="btn-icon"
+                class="btn-ghost"
                 disabled={busyAction !== null}
                 onClick={() => handleRunDoctor(true)}
               >
-                🧹 一键清理残留 .tmp 文件
+                <IconTrash size={13} />
+                <span>清理临时文件</span>
               </button>
-              <div style={{ display: "flex", gap: "8px" }}>
+              <div style={{ display: "flex", gap: "6px" }}>
                 <button
-                  class="btn-icon"
+                  class="btn-subtle"
                   disabled={busyAction !== null}
                   onClick={() => handleRunDoctor(false)}
                 >
-                  ↻ 重新体检
+                  <IconRefresh size={12} />
+                  <span>重新检查</span>
                 </button>
-                <button class="btn-export" onClick={() => setShowDoctorModal(false)}>
+                <button class="btn-primary" onClick={() => setShowDoctorModal(false)}>
                   完成
                 </button>
               </div>
@@ -1225,84 +1292,100 @@ function StudioApp() {
       {showLedgerModal && (
         <div class="modal-backdrop" onClick={() => setShowLedgerModal(false)}>
           <div class="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
-            <div class="modal-title">
-              <span>💰 全工程成本账本（Cost Ledger）</span>
-              <button class="btn-icon" onClick={() => setShowLedgerModal(false)}>✕</button>
+            <div class="modal-header">
+              <div class="modal-title">
+                <IconLedger size={14} />
+                <span>工程成本账本</span>
+              </div>
+              <button class="btn-icon-only" onClick={() => setShowLedgerModal(false)} aria-label="关闭">
+                <IconClose size={14} />
+              </button>
             </div>
 
-            {ledger ? (
-              <>
-                <div class="ledger-kpis">
-                  <div class="kpi-box">
-                    <div class="kpi-label">累计真实扣费</div>
-                    <div class="kpi-val tabular-num">
-                      {ledger.currency_symbol}{ledger.total_charged.toFixed(2)}
+            <div class="modal-body">
+              {ledger ? (
+                <>
+                  <div class="ledger-kpis">
+                    <div class="kpi-cell">
+                      <span class="kpi-label">累计真实扣费</span>
+                      <span class="kpi-val mono">
+                        {ledger.currency_symbol}
+                        {ledger.total_charged.toFixed(2)}
+                      </span>
+                    </div>
+                    <div class="kpi-cell">
+                      <span class="kpi-label">480p 样片试拍</span>
+                      <span class="kpi-val mono">
+                        {ledger.currency_symbol}
+                        {ledger.draft_charged.toFixed(2)}
+                      </span>
+                    </div>
+                    <div class="kpi-cell">
+                      <span class="kpi-label">1080p 成片直升</span>
+                      <span class="kpi-val mono">
+                        {ledger.currency_symbol}
+                        {ledger.final_hd_charged.toFixed(2)}
+                      </span>
+                    </div>
+                    <div class="kpi-cell">
+                      <span class="kpi-label">$0 动效与预演</span>
+                      <span class="kpi-val mono">
+                        {ledger.free_motion_renders + ledger.simulated_dry_runs} 次
+                      </span>
                     </div>
                   </div>
-                  <div class="kpi-box">
-                    <div class="kpi-label">480p 样片试拍</div>
-                    <div class="kpi-val tabular-num">
-                      {ledger.currency_symbol}{ledger.draft_charged.toFixed(2)}
-                    </div>
-                  </div>
-                  <div class="kpi-box">
-                    <div class="kpi-label">1080p 成片直升</div>
-                    <div class="kpi-val tabular-num">
-                      {ledger.currency_symbol}{ledger.final_hd_charged.toFixed(2)}
-                    </div>
-                  </div>
-                  <div class="kpi-box">
-                    <div class="kpi-label">$0 动效/预演</div>
-                    <div class="kpi-val tabular-num" style={{ color: "var(--accent-green)" }}>
-                      {ledger.free_motion_renders + ledger.simulated_dry_runs} 次
-                    </div>
-                  </div>
-                </div>
 
-                <div class="ledger-table-wrap">
-                  <table class="ledger-table">
-                    <thead>
-                      <tr>
-                        <th>时间</th>
-                        <th>镜头</th>
-                        <th>模型 / 类型</th>
-                        <th>规格</th>
-                        <th style={{ textAlign: "right" }}>费用</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {ledger.entries.length === 0 ? (
+                  <div class="ledger-table-wrap">
+                    <table class="ledger-table">
+                      <thead>
                         <tr>
-                          <td colSpan={5} style={{ textAlign: "center", color: "var(--text-muted)", padding: "18px" }}>
-                            暂无调用记录。运行 $0 预演或镜头拍摄后自动记账。
-                          </td>
+                          <th>时间</th>
+                          <th>镜头</th>
+                          <th>模型与类型</th>
+                          <th>规格</th>
+                          <th style={{ textAlign: "right" }}>费用</th>
                         </tr>
-                      ) : (
-                        [...ledger.entries].reverse().map((row) => (
-                          <tr key={row.entry_id}>
-                            <td class="tabular-num">{row.timestamp.slice(11, 19)}</td>
-                            <td>{row.shot_id ? `${row.shot_id}${row.take_number ? ` #${row.take_number}` : ""}` : "工程级"}</td>
-                            <td>
-                              {row.model}
-                              {row.simulated && <span class="mini-tag purple" style={{ marginLeft: "4px" }}>模拟</span>}
-                              {row.is_draft && <span class="mini-tag orange" style={{ marginLeft: "4px" }}>样片</span>}
-                            </td>
-                            <td>{row.resolution || "-"}</td>
-                            <td class="tabular-num" style={{ textAlign: "right", fontWeight: 700 }}>
-                              {row.amount === 0 ? "¥0.00" : `${ledger.currency_symbol}${row.amount.toFixed(2)}`}
+                      </thead>
+                      <tbody>
+                        {ledger.entries.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} style={{ textAlign: "center", color: "var(--text-tertiary)", padding: "20px" }}>
+                              暂无调用记录
                             </td>
                           </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
+                        ) : (
+                          [...ledger.entries].reverse().map((row) => (
+                            <tr key={row.entry_id}>
+                              <td class="mono">{row.timestamp.slice(11, 19)}</td>
+                              <td class="mono">
+                                {row.shot_id
+                                  ? `${row.shot_id.toUpperCase()}${row.take_number ? ` · T${row.take_number}` : ""}`
+                                  : "工程"}
+                              </td>
+                              <td>
+                                <span class="mono">{row.model}</span>
+                                {row.simulated && <span class="table-tag">预演</span>}
+                                {row.is_draft && <span class="table-tag">样片</span>}
+                              </td>
+                              <td class="mono">{row.resolution || "-"}</td>
+                              <td class="mono" style={{ textAlign: "right", color: "var(--text-primary)", fontWeight: 600 }}>
+                                {row.amount === 0
+                                  ? `${ledger.currency_symbol}0.00`
+                                  : `${ledger.currency_symbol}${row.amount.toFixed(2)}`}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : (
+                <div style={{ padding: "24px", textAlign: "center", color: "var(--text-tertiary)" }}>
+                  打开工程后即可查看逐笔成本明细。
                 </div>
-              </>
-            ) : (
-              <div style={{ padding: "20px", textAlign: "center", color: "var(--text-muted)" }}>
-                请先打开或创建一个视频工程以查看成本账本。
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -1311,53 +1394,80 @@ function StudioApp() {
       {showGuardModal && (
         <div class="modal-backdrop" onClick={() => setShowGuardModal(false)}>
           <div class="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div class="modal-title">
-              <span>🛡️ 预算护栏与防超支门禁</span>
-              <button class="btn-icon" onClick={() => setShowGuardModal(false)}>✕</button>
+            <div class="modal-header">
+              <div class="modal-title">
+                <IconShield size={14} />
+                <span>预算与安全护栏</span>
+              </div>
+              <button class="btn-icon-only" onClick={() => setShowGuardModal(false)} aria-label="关闭">
+                <IconClose size={14} />
+              </button>
             </div>
-            <div class="dim-block">
-              <label class="dim-label">
-                <span>账户保底余额水位 ({currencySymbol})</span>
-                <span class="dim-sub">低于水位自动暂停批量任务</span>
-              </label>
-              <input
-                type="number"
-                class="text-input"
-                value={floorInput}
-                onInput={(e) => setFloorInput((e.currentTarget as HTMLInputElement).value)}
-              />
+
+            <div class="modal-body">
+              <div class="modal-section">
+                <div class="field-head">
+                  <span class="field-label">账户保底余额水位 ({currencySymbol})</span>
+                  <span class="field-meta">低于此水位自动暂停批量任务</span>
+                </div>
+                <input
+                  type="number"
+                  class="studio-input mono"
+                  value={floorInput}
+                  onInput={(e) => setFloorInput((e.currentTarget as HTMLInputElement).value)}
+                />
+              </div>
+
+              <div class="modal-section">
+                <div class="field-head">
+                  <span class="field-label">单工程预算上限 ({currencySymbol})</span>
+                  <span class="field-meta">含已扣费与在途冻结</span>
+                </div>
+                <input
+                  type="number"
+                  class="studio-input mono"
+                  value={budgetInput}
+                  onInput={(e) => setBudgetInput((e.currentTarget as HTMLInputElement).value)}
+                />
+              </div>
+
+              <div class="modal-section">
+                <label
+                  class="check-row"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setPilotGateInput((v) => !v);
+                  }}
+                >
+                  <span>多章节工程强制先试拍第 1 章确认</span>
+                  <span
+                    class={`toggle-switch ${pilotGateInput ? "on" : ""}`}
+                    role="switch"
+                    aria-checked={pilotGateInput}
+                  />
+                </label>
+              </div>
             </div>
-            <div class="dim-block">
-              <label class="dim-label">
-                <span>默认单工程最高预算上限 ({currencySymbol})</span>
-                <span class="dim-sub">含已结算 + 在途冻结</span>
-              </label>
-              <input
-                type="number"
-                class="text-input"
-                value={budgetInput}
-                onInput={(e) => setBudgetInput((e.currentTarget as HTMLInputElement).value)}
-              />
-            </div>
-            <label class="lock-row">
-              <span>🚦 多章节长课强制先跑第 1 章试拍确认门禁</span>
-              <input
-                type="checkbox"
-                checked={pilotGateInput}
-                onChange={(e) => setPilotGateInput((e.currentTarget as HTMLInputElement).checked)}
-              />
-            </label>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
-              <button class="btn-icon" onClick={() => setShowGuardModal(false)}>取消</button>
-              <button class="btn-export" onClick={handleSaveGuardrails}>
-                ✓ 保存护栏规则
+
+            <div class="modal-footer end">
+              <button class="btn-subtle" onClick={() => setShowGuardModal(false)}>
+                取消
+              </button>
+              <button class="btn-primary" onClick={handleSaveGuardrails}>
+                <IconCheck size={13} />
+                <span>保存设置</span>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {toast && <div class={`toast-banner ${toast.tone}`}>{toast.msg}</div>}
+      {toast && (
+        <div class="toast-banner">
+          <span class={`dot ${toast.tone === "ok" ? "ok" : toast.tone === "error" ? "err" : "accent"}`} />
+          <span>{toast.msg}</span>
+        </div>
+      )}
     </div>
   );
 }

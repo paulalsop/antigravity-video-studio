@@ -1,5 +1,18 @@
 import { useMemo, useRef, useState } from "preact/hooks";
 import type { AnchorAsset, IPLibraryItem, PlatformPreset, StarterTemplate, VideoProject } from "../types";
+import {
+  IconCheck,
+  IconClose,
+  IconImage,
+  IconMic,
+  IconPlus,
+  IconScissors,
+  IconSearch,
+  IconStar,
+  IconTrash,
+  IconUpload,
+  IconVideo,
+} from "./Icons";
 
 interface AssetVaultProps {
   project: VideoProject | null;
@@ -56,11 +69,11 @@ export function AssetVault({
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     if (!mediaBaseUrl) {
-      onNotify("本地上传通道未连接（请通过 Antigravity MCP 打开面板）");
+      onNotify("本地上传通道未连接，请在 Antigravity 中打开工作台");
       return;
     }
     const file = files[0];
-    setUploadPct(5);
+    setUploadPct(6);
     try {
       const fd = new FormData();
       fd.append("file", file);
@@ -84,16 +97,16 @@ export function AssetVault({
               reject(new Error(parsed.error || `HTTP ${xhr.status}`));
             }
           } catch {
-            reject(new Error(`Invalid upload response (${xhr.status})`));
+            reject(new Error(`响应解析失败 (${xhr.status})`));
           }
         };
-        xhr.onerror = () => reject(new Error("网络错误：无法连接本地 media_daemon"));
+        xhr.onerror = () => reject(new Error("无法连接本地媒体服务"));
         xhr.send(fd);
       });
 
       setUploadPct(100);
       if (tab === "ip") {
-        onNotify(`已存入全局常驻 IP 资产库：${String(data.filename)}`);
+        onNotify(`已存入常驻 IP 库：${String(data.filename)}`);
         await onRefresh();
       } else if (project) {
         await onUploadedAnchor(
@@ -102,16 +115,20 @@ export function AssetVault({
           String(data.asset_type || "image"),
           "crop"
         );
-        onNotify(`已上传并计算 SHA256：${String(data.filename)}`);
+        onNotify(`已添加参考素材：${String(data.filename)}`);
       }
     } catch (err) {
       onNotify(`上传失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      setTimeout(() => setUploadPct(null), 500);
+      setTimeout(() => setUploadPct(null), 450);
     }
   };
 
-  const runCropCompare = async (anchor: AnchorAsset, aspect: string, preferredMode: "crop" | "blur_pad" = "crop") => {
+  const runCropCompare = async (
+    anchor: AnchorAsset,
+    aspect: string,
+    preferredMode: "crop" | "blur_pad" = "crop"
+  ) => {
     setCropModal({
       anchor,
       aspect,
@@ -121,7 +138,6 @@ export function AssetVault({
       blur_pad: null,
     });
     if (!mediaBaseUrl) {
-      // Demo fallback preview using anchor media_url
       setCropModal({
         anchor,
         aspect,
@@ -143,7 +159,7 @@ export function AssetVault({
         body: JSON.stringify({ local_path: anchor.local_path, aspect_ratio: aspect }),
       });
       const data = await resp.json();
-      if (!data.ok) throw new Error(data.error || "Crop compare failed");
+      if (!data.ok) throw new Error(data.error || "裁切预览失败");
       setCropModal({
         anchor,
         aspect,
@@ -154,13 +170,13 @@ export function AssetVault({
       });
     } catch (err) {
       setCropModal(null);
-      onNotify(`裁切对比预览失败：${err instanceof Error ? err.message : String(err)}`);
+      onNotify(`裁切对比失败：${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
   const saveToIPLibrary = async (anc: AnchorAsset) => {
     if (!mediaBaseUrl) {
-      onNotify(`已将「${anc.name}」收藏为全局常驻 IP`);
+      onNotify(`已收藏至常驻 IP 库：${anc.name}`);
       return;
     }
     try {
@@ -177,7 +193,7 @@ export function AssetVault({
       });
       const data = await resp.json();
       if (data.ok) {
-        onNotify(`已将「${anc.name}」收藏为全局常驻 IP`);
+        onNotify(`已收藏至常驻 IP 库：${anc.name}`);
         await onRefresh();
       }
     } catch (err) {
@@ -224,76 +240,80 @@ export function AssetVault({
 
   return (
     <aside class="col-left">
-      <div class="seg-tabs">
+      <div class="pane-tabs">
         <button
-          class={`seg-tab ${tab === "project" ? "active" : ""}`}
+          class={`pane-tab ${tab === "project" ? "active" : ""}`}
           onClick={() => setTab("project")}
         >
-          本片素材 ({project?.anchors?.length || 0})
+          <span>素材</span>
+          <span class="pane-tab-count mono">{project?.anchors?.length || 0}</span>
         </button>
         <button
-          class={`seg-tab ${tab === "ip" ? "active" : ""}`}
+          class={`pane-tab ${tab === "ip" ? "active" : ""}`}
           onClick={() => setTab("ip")}
         >
-          常驻IP库 ({ipLibrary.length})
+          <span>IP 库</span>
+          <span class="pane-tab-count mono">{ipLibrary.length}</span>
         </button>
         <button
-          class={`seg-tab ${tab === "templates" ? "active" : ""}`}
+          class={`pane-tab ${tab === "templates" ? "active" : ""}`}
           onClick={() => setTab("templates")}
         >
-          赛道模板
+          <span>模板</span>
         </button>
       </div>
 
-      {tab !== "templates" && (
-        <>
-          <div
-            class={`dropzone ${dragOver ? "drag-over" : ""}`}
-            onClick={() => fileInputRef.current?.click()}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOver(true);
-            }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragOver(false);
-              handleFiles(e.dataTransfer?.files || null);
-            }}
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              style={{ display: "none" }}
-              accept="image/*,video/*,audio/*"
-              onChange={(e) => handleFiles((e.currentTarget as HTMLInputElement).files)}
-            />
-            <div class="dropzone-title">
-              {uploadPct !== null ? `⏳ 上传写入中 ${uploadPct}%...` : "＋ 拖拽上传图片 / 参考视频 / 录音"}
+      <div class="vault-scroll">
+        {tab !== "templates" && (
+          <div class="vault-controls">
+            <div
+              class={`dropzone ${dragOver ? "drag-over" : ""}`}
+              onClick={() => fileInputRef.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOver(true);
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOver(false);
+                handleFiles(e.dataTransfer?.files || null);
+              }}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                style={{ display: "none" }}
+                accept="image/*,video/*,audio/*"
+                onChange={(e) => handleFiles((e.currentTarget as HTMLInputElement).files)}
+              />
+              <div class="dropzone-title">
+                <IconUpload size={13} />
+                <span>{uploadPct !== null ? `正在导入 ${uploadPct}%` : "拖入参考图、视频或录音"}</span>
+              </div>
+              {uploadPct !== null ? (
+                <div class="upload-progress-track">
+                  <div class="upload-progress-fill" style={{ width: `${uploadPct}%` }} />
+                </div>
+              ) : (
+                <div class="dropzone-sub">支持图片、音视频 · 自动去重</div>
+              )}
             </div>
-            {uploadPct !== null ? (
-              <div class="upload-progress-track">
-                <div class="upload-progress-fill" style={{ width: `${uploadPct}%` }} />
-              </div>
-            ) : (
-              <div class="dropzone-sub">
-                直连本地 127.0.0.1 高速通道 · SHA256 自动去重
-                <br />
-                首帧支持「裁切 vs 毛玻璃填充」并排对比
-              </div>
-            )}
-          </div>
 
-          {/* Search & Type/Tag Filter Controls */}
-          <div class="asset-filter-bar">
-            <input
-              type="search"
-              class="text-input search-mini"
-              placeholder="搜索素材名或标签..."
-              value={searchQuery}
-              onInput={(e) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
-            />
-            <div class="filter-pills">
+            <div class="search-wrap">
+              <span class="search-icon">
+                <IconSearch size={13} />
+              </span>
+              <input
+                type="search"
+                class="search-input"
+                placeholder="筛选素材"
+                value={searchQuery}
+                onInput={(e) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
+              />
+            </div>
+
+            <div class="filter-seg">
               {(
                 [
                   ["all", "全部"],
@@ -304,7 +324,7 @@ export function AssetVault({
               ).map(([key, label]) => (
                 <button
                   key={key}
-                  class={`filter-pill ${typeFilter === key ? "active" : ""}`}
+                  class={`filter-seg-btn ${typeFilter === key ? "active" : ""}`}
                   onClick={() => setTypeFilter(key)}
                 >
                   {label}
@@ -312,54 +332,44 @@ export function AssetVault({
               ))}
             </div>
           </div>
-        </>
-      )}
+        )}
 
-      {tab === "project" && (
-        <>
-          <div class="sec-label">
-            <span>已绑定视觉与声音锚点</span>
-            <span style={{ color: "var(--accent-green)" }}>SHA256 去重复用</span>
-          </div>
-
+        {tab === "project" && (
           <div class="asset-list">
             {filteredAnchors.length === 0 ? (
-              <div style={{ fontSize: "11px", color: "var(--text-muted)", padding: "8px 4px" }}>
+              <div class="empty-note">
                 {(project?.anchors || []).length === 0
-                  ? "尚未上传参考素材。拖入商品实拍图、角色定妆图或 8 秒老师录音即可全局锁定视觉与音色。"
-                  : "当前筛选条件下没有匹配的素材。"}
+                  ? "暂无参考素材。拖入角色定妆图、商品实拍图或人声样本后即可在镜头中绑定。"
+                  : "当前筛选条件下无匹配素材。"}
               </div>
             ) : (
               filteredAnchors.map((anc) => (
-                <div key={anc.anchor_id} class={`asset-item ${anc.asset_id ? "locked" : ""}`}>
+                <div key={anc.anchor_id} class="asset-row">
                   <div class="asset-thumb">
                     {anc.asset_type === "image" && anc.media_url ? (
                       <img src={anc.media_url} alt={anc.name} />
                     ) : anc.asset_type === "audio" ? (
-                      "🎙️"
+                      <IconMic size={16} />
                     ) : anc.asset_type === "video" ? (
-                      "🎞️"
+                      <IconVideo size={16} />
                     ) : (
-                      "🖼️"
+                      <IconImage size={16} />
                     )}
                   </div>
-                  <div class="asset-meta">
-                    <div class="asset-name" title={anc.name}>{anc.name}</div>
-                    <div class="asset-tags">
-                      <span class="mini-tag orange">
-                        {anc.asset_type === "audio" ? "声音锚点" : "视觉锚点"}
-                      </span>
-                      {anc.asset_id ? (
-                        <span class="mini-tag ok">✓ {anc.asset_id.slice(0, 10)}</span>
-                      ) : (
-                        <span class="mini-tag">本地草稿</span>
-                      )}
-                      {anc.reused_from_cache && <span class="mini-tag purple">SHA256复用</span>}
+                  <div class="asset-info">
+                    <div class="asset-name" title={anc.name}>
+                      {anc.name}
                     </div>
-                    <div class="asset-mini-actions">
+                    <div class="asset-meta-line">
+                      <span class={`dot ${anc.asset_id ? "ok" : ""}`} />
+                      <span>{anc.asset_type === "audio" ? "声音" : anc.asset_type === "video" ? "视频" : "视觉"}</span>
+                      <span>·</span>
+                      <span>{anc.asset_id ? (anc.reused_from_cache ? "已复用" : "已同步") : "本地"}</span>
+                    </div>
+                    <div class="asset-actions-row">
                       {anc.asset_type === "image" && (
                         <button
-                          class="link-btn"
+                          class="btn-link"
                           onClick={() =>
                             runCropCompare(
                               anc,
@@ -368,11 +378,13 @@ export function AssetVault({
                             )
                           }
                         >
-                          ✂️ 裁切对比
+                          <IconScissors size={11} />
+                          <span>裁切</span>
                         </button>
                       )}
-                      <button class="link-btn" onClick={() => saveToIPLibrary(anc)}>
-                        ⭐ 存常驻IP
+                      <button class="btn-link" onClick={() => saveToIPLibrary(anc)}>
+                        <IconStar size={11} />
+                        <span>存 IP</span>
                       </button>
                     </div>
                   </div>
@@ -380,106 +392,94 @@ export function AssetVault({
               ))
             )}
           </div>
-        </>
-      )}
+        )}
 
-      {tab === "ip" && (
-        <div class="asset-list">
-          <div class="sec-label">
-            <span>跨项目常驻 IP 资产库</span>
-            <span>永久复用</span>
-          </div>
-          {filteredIP.length === 0 ? (
-            <div style={{ fontSize: "11px", color: "var(--text-muted)", padding: "8px 4px" }}>
-              {ipLibrary.length === 0
-                ? "暂无常驻 IP。可将本片满意的角色形象、专属音色或品牌 Logo 点击「存常驻IP」跨工程复用。"
-                : "没有匹配的常驻 IP 素材。"}
-            </div>
-          ) : (
-            filteredIP.map((it) => (
-              <div key={it.id} class="asset-item">
-                <div class="asset-thumb">
-                  {it.asset_type === "image" && it.media_url ? (
-                    <img src={it.media_url} alt={it.name} />
-                  ) : it.asset_type === "audio" ? (
-                    "🎙️"
-                  ) : (
-                    "⭐"
-                  )}
-                </div>
-                <div class="asset-meta">
-                  <div class="asset-name">{it.name}</div>
-                  {it.tags && it.tags.length > 0 && (
-                    <div class="asset-tags">
-                      {it.tags.slice(0, 3).map((tg) => (
-                        <span key={tg} class="mini-tag">{tg}</span>
-                      ))}
-                    </div>
-                  )}
-                  <div class="asset-mini-actions">
-                    {project && (
-                      <button
-                        class="link-btn"
-                        onClick={() =>
-                          onUploadedAnchor(it.local_path, it.name, it.asset_type, "crop")
-                        }
-                      >
-                        ＋ 引入本片
-                      </button>
+        {tab === "ip" && (
+          <div class="asset-list">
+            {filteredIP.length === 0 ? (
+              <div class="empty-note">
+                {ipLibrary.length === 0
+                  ? "暂无常驻 IP 素材。可在素材列表中将角色、音色或品牌视觉存为跨工程复用资产。"
+                  : "无匹配的常驻 IP 素材。"}
+              </div>
+            ) : (
+              filteredIP.map((it) => (
+                <div key={it.id} class="asset-row">
+                  <div class="asset-thumb">
+                    {it.asset_type === "image" && it.media_url ? (
+                      <img src={it.media_url} alt={it.name} />
+                    ) : it.asset_type === "audio" ? (
+                      <IconMic size={16} />
+                    ) : (
+                      <IconImage size={16} />
                     )}
-                    <button
-                      class="link-btn"
-                      style={{ color: "#f87171" }}
-                      onClick={() => deleteIPItem(it.id)}
-                    >
-                      删除
-                    </button>
+                  </div>
+                  <div class="asset-info">
+                    <div class="asset-name" title={it.name}>
+                      {it.name}
+                    </div>
+                    <div class="asset-meta-line">
+                      <span>{(it.tags || []).slice(0, 2).join(" · ") || it.asset_type}</span>
+                    </div>
+                    <div class="asset-actions-row">
+                      {project && (
+                        <button
+                          class="btn-link"
+                          onClick={() => onUploadedAnchor(it.local_path, it.name, it.asset_type, "crop")}
+                        >
+                          <IconPlus size={11} />
+                          <span>引入</span>
+                        </button>
+                      )}
+                      <button class="btn-link danger" onClick={() => deleteIPItem(it.id)}>
+                        <IconTrash size={11} />
+                        <span>移除</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))
-          )}
-        </div>
-      )}
-
-      {tab === "templates" && (
-        <div class="asset-list">
-          <div class="sec-label">
-            <span>三赛道开箱商用模板</span>
-            <span>一键建工程</span>
+              ))
+            )}
           </div>
-          {starterTemplates.map((tpl) => (
-            <button
-              key={tpl.id}
-              class="tpl-card"
-              disabled={busyAction !== null}
-              onClick={() => onSelectTemplate(tpl.id)}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span class="proj-badge">{tpl.badge}</span>
-                <span class="mini-tag">{tpl.aspect_ratio}</span>
-              </div>
-              <div style={{ fontWeight: 700, fontSize: "12px" }}>{tpl.title}</div>
-              <div style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>{tpl.subtitle}</div>
-            </button>
-          ))}
-        </div>
-      )}
+        )}
 
-      {/* Commercial Multi-Platform Export & Permanent Local Archive Box */}
-      <div class="export-card">
-        <div class="export-card-title">
-          <span>💾 商业交付与多平台预设</span>
-          <span style={{ color: "var(--accent-green)", fontSize: "10px" }}>永久防过期</span>
+        {tab === "templates" && (
+          <div class="asset-list">
+            {starterTemplates.map((tpl) => (
+              <button
+                key={tpl.id}
+                class="tpl-row"
+                disabled={busyAction !== null}
+                onClick={() => onSelectTemplate(tpl.id)}
+              >
+                <div class="tpl-row-top">
+                  <span>{tpl.badge}</span>
+                  <span class="mono">{tpl.aspect_ratio}</span>
+                </div>
+                <div class="tpl-row-title">{tpl.title}</div>
+                <div class="tpl-row-sub">{tpl.subtitle}</div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Pinned Delivery Rack */}
+      <div class="delivery-rack">
+        <div class="delivery-head">
+          <span>交付与预设</span>
+          <span class="mono" style={{ fontSize: "10px", color: "var(--text-tertiary)", fontWeight: 500 }}>
+            {project?.aspect_ratio || "16:9"} · {project?.resolution || "1080p"}
+          </span>
         </div>
 
         <select
-          class="select-input preset-select"
+          class="studio-select"
           value={selectedPreset}
           onChange={(e) => onChangePreset((e.currentTarget as HTMLSelectElement).value)}
-          title="选择目标发布平台预设（含画幅、码率、安全区、EBU响度与自动封面）"
+          title="发布平台预设（画幅、码率、EBU 响度）"
         >
-          <option value="">工程原生规格（自动适配）</option>
+          <option value="">工程原生规格</option>
           {platformPresets.map((p) => (
             <option key={p.id} value={p.id}>
               {p.label}
@@ -488,31 +488,41 @@ export function AssetVault({
         </select>
 
         {deliv?.subtitled_mp4 ? (
-          <>
-            <div class="export-row">
-              <span>① 含字幕直发成片.mp4</span>
-              <span class="export-links">
-                <button class="link-btn" onClick={() => onRevealPath(deliv.subtitled_mp4!)}>Finder</button>
+          <div class="delivery-list">
+            <div class="delivery-row">
+              <span class="delivery-row-name">含字幕成片.mp4</span>
+              <span class="delivery-links">
+                <button class="btn-link" onClick={() => onRevealPath(deliv.subtitled_mp4!)}>
+                  定位
+                </button>
                 <button
-                  class="link-btn"
-                  onClick={() => onSaveCopy(deliv.subtitled_mp4!, `${project?.slug || "avt"}_含字幕直发.mp4`)}
+                  class="btn-link"
+                  onClick={() => onSaveCopy(deliv.subtitled_mp4!, `${project?.slug || "avt"}_subtitled.mp4`)}
                 >
                   存桌面
                 </button>
               </span>
             </div>
             {deliv.clean_mp4 && (
-              <div class="export-row">
-                <span>② 母片 + .srt + .vtt</span>
-                <span class="export-links">
-                  <button class="link-btn" onClick={() => onRevealPath(deliv.clean_mp4!)}>母片</button>
+              <div class="delivery-row">
+                <span class="delivery-row-name">母片与字幕</span>
+                <span class="delivery-links">
+                  <button class="btn-link" onClick={() => onRevealPath(deliv.clean_mp4!)}>
+                    母片
+                  </button>
                   {deliv.srt_path && (
-                    <button class="link-btn" onClick={() => onSaveCopy(deliv.srt_path!, `${project?.slug || "avt"}.srt`)}>
+                    <button
+                      class="btn-link mono"
+                      onClick={() => onSaveCopy(deliv.srt_path!, `${project?.slug || "avt"}.srt`)}
+                    >
                       SRT
                     </button>
                   )}
                   {deliv.vtt_path && (
-                    <button class="link-btn" onClick={() => onSaveCopy(deliv.vtt_path!, `${project?.slug || "avt"}.vtt`)}>
+                    <button
+                      class="btn-link mono"
+                      onClick={() => onSaveCopy(deliv.vtt_path!, `${project?.slug || "avt"}.vtt`)}
+                    >
                       VTT
                     </button>
                   )}
@@ -520,12 +530,14 @@ export function AssetVault({
               </div>
             )}
             {deliv.cover_jpg && (
-              <div class="export-row">
-                <span>③ 高清封面 cover.jpg</span>
-                <span class="export-links">
-                  <button class="link-btn" onClick={() => onRevealPath(deliv.cover_jpg!)}>查看</button>
+              <div class="delivery-row">
+                <span class="delivery-row-name">封面 cover.jpg</span>
+                <span class="delivery-links">
+                  <button class="btn-link" onClick={() => onRevealPath(deliv.cover_jpg!)}>
+                    定位
+                  </button>
                   <button
-                    class="link-btn"
+                    class="btn-link"
                     onClick={() => onSaveCopy(deliv.cover_jpg!, `${project?.slug || "avt"}_cover.jpg`)}
                   >
                     存桌面
@@ -534,121 +546,142 @@ export function AssetVault({
               </div>
             )}
             {deliv.animatic_mp4 && (
-              <div class="export-row">
-                <span>④ $0 预演片 animatic.mp4</span>
-                <button class="link-btn" onClick={() => onRevealPath(deliv.animatic_mp4!)}>Finder</button>
-              </div>
-            )}
-            {deliv.chapter_pack && deliv.chapter_pack.length > 0 && (
-              <div class="export-row">
-                <span>⑤ 分章节包 ({deliv.chapter_pack.length} 章)</span>
-                <button class="link-btn" onClick={() => onRevealPath(deliv.chapter_pack![0].path)}>
-                  打开目录
+              <div class="delivery-row">
+                <span class="delivery-row-name">$0 预演片</span>
+                <button class="btn-link" onClick={() => onRevealPath(deliv.animatic_mp4!)}>
+                  定位
                 </button>
               </div>
             )}
-          </>
+            {deliv.chapter_pack && deliv.chapter_pack.length > 0 && (
+              <div class="delivery-row">
+                <span class="delivery-row-name">分章节包 ({deliv.chapter_pack.length})</span>
+                <button class="btn-link" onClick={() => onRevealPath(deliv.chapter_pack![0].path)}>
+                  目录
+                </button>
+              </div>
+            )}
+          </div>
         ) : (
-          <div class="export-row">
-            <span>尚待 FFmpeg 母带合成</span>
+          <div class="delivery-row">
+            <span>尚未导出成片</span>
             <button
-              class="link-btn"
+              class="btn-link accent"
               disabled={!project || busyAction !== null}
               onClick={onCompose}
             >
-              立即合成交付 →
+              立即合成
             </button>
           </div>
         )}
       </div>
 
-      {/* Side-by-Side Smart First-Frame Aspect Cropper Comparison Modal */}
+      {/* First-Frame Crop Comparison Modal */}
       {cropModal && (
         <div class="modal-backdrop" onClick={() => setCropModal(null)}>
           <div class="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
-            <div class="modal-title">
-              <span>✂️ Seedance 2.5 首帧裁切 vs 毛玻璃填充实时对比</span>
-              <button class="btn-icon" onClick={() => setCropModal(null)}>✕</button>
-            </div>
-            <div style={{ fontSize: "11.5px", color: "var(--text-muted)" }}>
-              Seedance 2.5 首帧模式强制 <code>ratio=&quot;adaptive&quot;</code>，左右并排实时对比可直观防裁头、防切商品边。
-            </div>
-            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-              {(["16:9", "9:16", "21:9", "1:1"] as const).map((ar) => (
-                <button
-                  key={ar}
-                  class={`chap-pill ${cropModal.aspect === ar ? "active" : ""}`}
-                  onClick={() => runCropCompare(cropModal.anchor, ar, cropModal.selectedMode)}
-                >
-                  {ar}
-                </button>
-              ))}
-            </div>
-
-            {cropModal.loading ? (
-              <div style={{ padding: "32px", textAlign: "center", color: "var(--text-muted)" }}>
-                ⏳ 正在实时生成两种适配预览图...
+            <div class="modal-header">
+              <div class="modal-title">
+                <IconScissors size={14} />
+                <span>首帧构图适配</span>
               </div>
-            ) : (
-              <div class="crop-compare-grid">
-                <button
-                  class={`crop-option-card ${cropModal.selectedMode === "crop" ? "selected" : ""}`}
-                  onClick={() => setCropModal({ ...cropModal, selectedMode: "crop" })}
-                >
-                  <div class="crop-opt-head">
-                    <span>{cropModal.selectedMode === "crop" ? "★ " : ""}居中智能裁切 (crop)</span>
-                    <span class="mini-tag">
-                      {cropModal.crop ? `${cropModal.crop.width}×${cropModal.crop.height}` : ""}
-                    </span>
-                  </div>
-                  <div class="crop-img-wrap">
-                    {cropModal.crop?.media_url && (
-                      <img src={`${cropModal.crop.media_url}${cropModal.crop.media_url.startsWith("http") ? `&t=${Date.now()}` : ""}`} alt="Center Crop" />
-                    )}
-                  </div>
-                  <div class="crop-opt-desc">满屏无黑边，适合人物中近景与场景图</div>
-                </button>
+              <button class="btn-icon-only" onClick={() => setCropModal(null)} aria-label="关闭">
+                <IconClose size={14} />
+              </button>
+            </div>
 
-                <button
-                  class={`crop-option-card ${cropModal.selectedMode === "blur_pad" ? "selected" : ""}`}
-                  onClick={() => setCropModal({ ...cropModal, selectedMode: "blur_pad" })}
-                >
-                  <div class="crop-opt-head">
-                    <span>{cropModal.selectedMode === "blur_pad" ? "★ " : ""}毛玻璃留白填充 (blur_pad)</span>
-                    <span class="mini-tag">
-                      {cropModal.blur_pad ? `${cropModal.blur_pad.width}×${cropModal.blur_pad.height}` : ""}
-                    </span>
-                  </div>
-                  <div class="crop-img-wrap">
-                    {cropModal.blur_pad?.media_url && (
-                      <img src={`${cropModal.blur_pad.media_url}${cropModal.blur_pad.media_url.startsWith("http") ? `&t=${Date.now()}` : ""}`} alt="Blur Pad" />
-                    )}
-                  </div>
-                  <div class="crop-opt-desc">100% 完整保留商品包装边缘与角色头顶</div>
-                </button>
+            <div class="modal-body">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <span style={{ fontSize: "11.5px", color: "var(--text-secondary)" }}>
+                  对比居中裁切与毛玻璃留白，避免人物头顶或商品包装被裁切。
+                </span>
+                <div style={{ display: "flex", gap: "4px" }}>
+                  {(["16:9", "9:16", "21:9", "1:1"] as const).map((ar) => (
+                    <button
+                      key={ar}
+                      class={`btn-subtle mono ${cropModal.aspect === ar ? "active" : ""}`}
+                      onClick={() => runCropCompare(cropModal.anchor, ar, cropModal.selectedMode)}
+                    >
+                      {ar}
+                    </button>
+                  ))}
+                </div>
               </div>
-            )}
 
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
-              <button class="btn-icon" onClick={() => setCropModal(null)}>取消</button>
+              {cropModal.loading ? (
+                <div style={{ padding: "32px", textAlign: "center", color: "var(--text-tertiary)" }}>
+                  正在生成适配预览...
+                </div>
+              ) : (
+                <div class="compare-grid">
+                  <button
+                    class={`compare-option ${cropModal.selectedMode === "crop" ? "selected" : ""}`}
+                    onClick={() => setCropModal({ ...cropModal, selectedMode: "crop" })}
+                  >
+                    <div class="compare-opt-head">
+                      <span>居中智能裁切</span>
+                      <span class="mono" style={{ fontSize: "10.5px", color: "var(--text-tertiary)" }}>
+                        {cropModal.crop ? `${cropModal.crop.width}×${cropModal.crop.height}` : ""}
+                      </span>
+                    </div>
+                    <div class="compare-media">
+                      {cropModal.crop?.media_url && (
+                        <img
+                          src={`${cropModal.crop.media_url}${cropModal.crop.media_url.startsWith("http") ? `&t=${Date.now()}` : ""}`}
+                          alt="Center Crop"
+                        />
+                      )}
+                    </div>
+                    <div class="compare-desc">满屏无留白，适合场景与中近景主体</div>
+                  </button>
+
+                  <button
+                    class={`compare-option ${cropModal.selectedMode === "blur_pad" ? "selected" : ""}`}
+                    onClick={() => setCropModal({ ...cropModal, selectedMode: "blur_pad" })}
+                  >
+                    <div class="compare-opt-head">
+                      <span>毛玻璃留白填充</span>
+                      <span class="mono" style={{ fontSize: "10.5px", color: "var(--text-tertiary)" }}>
+                        {cropModal.blur_pad ? `${cropModal.blur_pad.width}×${cropModal.blur_pad.height}` : ""}
+                      </span>
+                    </div>
+                    <div class="compare-media">
+                      {cropModal.blur_pad?.media_url && (
+                        <img
+                          src={`${cropModal.blur_pad.media_url}${cropModal.blur_pad.media_url.startsWith("http") ? `&t=${Date.now()}` : ""}`}
+                          alt="Blur Pad"
+                        />
+                      )}
+                    </div>
+                    <div class="compare-desc">完整保留原图边缘、包装与头顶空间</div>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div class="modal-footer end">
+              <button class="btn-subtle" onClick={() => setCropModal(null)}>
+                取消
+              </button>
               <button
-                class="btn-export"
+                class="btn-primary"
                 disabled={cropModal.loading}
                 onClick={async () => {
                   const chosen = cropModal.selectedMode === "blur_pad" ? cropModal.blur_pad : cropModal.crop;
                   if (chosen?.local_path) {
                     await onUploadedAnchor(
                       chosen.local_path,
-                      `${cropModal.anchor.name} (${cropModal.aspect} ${cropModal.selectedMode})`,
+                      `${cropModal.anchor.name} (${cropModal.aspect})`,
                       "image",
                       cropModal.selectedMode
                     );
-                    onNotify(`已应用 ${cropModal.aspect} (${cropModal.selectedMode}) 首帧锚点`);
+                    onNotify(`已应用 ${cropModal.aspect} 首帧方案`);
                   }
                   setCropModal(null);
                 }}
               >
-                ✓ 应用选中方案为首帧锚点
+                <IconCheck size={13} />
+                <span>应用方案</span>
               </button>
             </div>
           </div>

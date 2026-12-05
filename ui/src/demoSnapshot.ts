@@ -4,16 +4,25 @@ function svgDataUri(svg: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
+/* Restrained editorial film stills & asset thumbnails for offline preview */
 const OWL_THUMB = svgDataUri(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0284c7"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs><rect width="120" height="120" rx="18" fill="url(#g)"/><circle cx="60" cy="58" r="34" fill="#fef3c7"/><circle cx="47" cy="52" r="10" fill="#fff"/><circle cx="73" cy="52" r="10" fill="#fff"/><circle cx="47" cy="52" r="4.5" fill="#0f172a"/><circle cx="73" cy="52" r="4.5" fill="#0f172a"/><polygon points="60,57 53,68 67,68" fill="#f97316"/></svg>`
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#273244"/><stop offset="100%" stop-color="#171d28"/></linearGradient></defs><rect width="120" height="120" fill="url(#g)"/><circle cx="60" cy="60" r="32" fill="#e8dcc8"/><circle cx="48" cy="54" r="9" fill="#faf8f5"/><circle cx="72" cy="54" r="9" fill="#faf8f5"/><circle cx="48" cy="54" r="4" fill="#181b20"/><circle cx="72" cy="54" r="4" fill="#181b20"/><polygon points="60,58 54,67 66,67" fill="#d97742"/></svg>`
 );
 
 const FARM_THUMB = svgDataUri(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8"/><stop offset="60%" stop-color="#7dd3fc"/><stop offset="60%" stop-color="#10b981"/><stop offset="100%" stop-color="#059669"/></linearGradient></defs><rect width="120" height="120" rx="18" fill="url(#g)"/><circle cx="92" cy="28" r="14" fill="#fde047"/></svg>`
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#304352"/><stop offset="58%" stop-color="#7c8f99"/><stop offset="58%" stop-color="#355245"/><stop offset="100%" stop-color="#23382f"/></linearGradient></defs><rect width="120" height="120" fill="url(#s)"/><circle cx="88" cy="30" r="12" fill="#e6c896" fill-opacity="0.9"/></svg>`
 );
 
-const STAGE_POSTER_16_9 = svgDataUri(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0f172a"/><stop offset="55%" stop-color="#1e293b"/><stop offset="100%" stop-color="#0c4a6e"/></linearGradient><radialGradient id="sun" cx="76%" cy="28%" r="36%"><stop offset="0%" stop-color="#fb923c" stop-opacity="0.55"/><stop offset="100%" stop-color="#fb923c" stop-opacity="0"/></radialGradient></defs><rect width="960" height="540" fill="url(#sky)"/><rect width="960" height="540" fill="url(#sun)"/><path d="M0 370 Q240 315 480 355 T960 335 L960 540 L0 540 Z" fill="#065f46"/><path d="M0 415 Q320 375 640 410 T960 390 L960 540 L0 540 Z" fill="#047857"/><circle cx="320" cy="310" r="56" fill="#fef3c7" stroke="#f59e0b" stroke-width="5"/><circle cx="302" cy="300" r="13" fill="#fff"/><circle cx="338" cy="300" r="13" fill="#fff"/><circle cx="302" cy="300" r="5.5" fill="#0f172a"/><circle cx="338" cy="300" r="5.5" fill="#0f172a"/><polygon points="320,308 310,322 330,322" fill="#f97316"/><rect x="500" y="250" width="240" height="145" rx="16" fill="#0f172a" fill-opacity="0.82" stroke="#38bdf8" stroke-width="2.5"/><text x="526" y="294" fill="#fde047" font-family="sans-serif" font-size="22" font-weight="700">35 个头 · 94 只脚</text><text x="526" y="330" fill="#e2e8f0" font-family="sans-serif" font-size="18">① 齐抬 2 脚 = 70 只</text><text x="526" y="362" fill="#6ee7b7" font-family="sans-serif" font-size="18">② 剩 24 ÷ 2 = 12 只兔</text></svg>`
+const SHOT_01_STILL = svgDataUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#18202c"/><stop offset="52%" stop-color="#2a394a"/><stop offset="100%" stop-color="#4e616b"/></linearGradient><radialGradient id="sun" cx="74%" cy="32%" r="34%"><stop offset="0%" stop-color="#f2c48d" stop-opacity="0.58"/><stop offset="55%" stop-color="#d98752" stop-opacity="0.18"/><stop offset="100%" stop-color="#18202c" stop-opacity="0"/></radialGradient><linearGradient id="hill1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2e4a3d"/><stop offset="100%" stop-color="#1d3228"/></linearGradient><linearGradient id="hill2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#3b5e4b"/><stop offset="100%" stop-color="#223a2e"/></linearGradient></defs><rect width="960" height="540" fill="url(#sky)"/><rect width="960" height="540" fill="url(#sun)"/><circle cx="712" cy="172" r="34" fill="#f7dec0" fill-opacity="0.82"/><path d="M0 360 Q220 308 470 348 T960 328 L960 540 L0 540 Z" fill="url(#hill1)"/><path d="M0 412 Q310 370 630 404 T960 382 L960 540 L0 540 Z" fill="url(#hill2)"/><g transform="translate(270,224)"><ellipse cx="82" cy="164" rx="52" ry="12" fill="#13221a" fill-opacity="0.45"/><ellipse cx="82" cy="108" rx="46" ry="54" fill="#dfd3bf"/><ellipse cx="82" cy="118" rx="31" ry="38" fill="#f2eadc"/><circle cx="65" cy="86" r="14" fill="#fbfaf8"/><circle cx="99" cy="86" r="14" fill="#fbfaf8"/><circle cx="67" cy="86" r="6" fill="#181b20"/><circle cx="101" cy="86" r="6" fill="#181b20"/><polygon points="82,94 74,107 90,107" fill="#d97742"/><rect x="128" y="88" width="52" height="62" rx="4" fill="#5e4736" stroke="#856851" stroke-width="2"/><line x1="138" y1="106" x2="170" y2="106" stroke="#d8c8b0" stroke-width="2.5"/><line x1="138" y1="119" x2="164" y2="119" stroke="#d8c8b0" stroke-width="2.5"/><line x1="138" y1="132" x2="160" y2="132" stroke="#d8c8b0" stroke-width="2.5"/></g><g transform="translate(565,332)" fill="#ebe4d8"><ellipse cx="26" cy="52" rx="19" ry="14"/><circle cx="40" cy="40" r="11"/><polygon points="50,40 57,43 50,46" fill="#d97742"/></g><g transform="translate(650,320)" fill="#f3efe8"><ellipse cx="32" cy="58" rx="24" ry="18"/><circle cx="18" cy="42" r="13"/><ellipse cx="14" cy="18" rx="4.5" ry="15"/><ellipse cx="24" cy="16" rx="4.5" ry="15"/></g></svg>`
+);
+
+const SHOT_02_STILL = svgDataUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><defs><linearGradient id="sky2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1c2734"/><stop offset="60%" stop-color="#3c5263"/><stop offset="100%" stop-color="#5d727c"/></linearGradient><radialGradient id="glow2" cx="46%" cy="38%" r="42%"><stop offset="0%" stop-color="#e59762" stop-opacity="0.34"/><stop offset="100%" stop-color="#1c2734" stop-opacity="0"/></radialGradient></defs><rect width="960" height="540" fill="url(#sky2)"/><rect width="960" height="540" fill="url(#glow2)"/><path d="M0 375 Q280 340 560 368 T960 352 L960 540 L0 540 Z" fill="#2c493b"/><path d="M0 432 Q360 398 720 426 T960 412 L960 540 L0 540 Z" fill="#21382d"/><circle cx="320" cy="290" r="46" fill="#e4d8c3"/><circle cx="305" cy="282" r="11" fill="#fff"/><circle cx="335" cy="282" r="11" fill="#fff"/><circle cx="305" cy="282" r="4.5" fill="#181b20"/><circle cx="335" cy="282" r="4.5" fill="#181b20"/><polygon points="320,289 312,300 328,300" fill="#d97742"/><path d="M372 288 Q396 270 420 278 M374 300 Q402 292 426 300" stroke="#e8c28a" stroke-width="3" fill="none" stroke-linecap="round"/><g transform="translate(570,275)" fill="#f3efe8"><ellipse cx="44" cy="76" rx="22" ry="30"/><circle cx="44" cy="40" r="16"/><ellipse cx="36" cy="14" rx="5" ry="18"/><ellipse cx="52" cy="14" rx="5" ry="18"/><rect x="34" y="102" width="6" height="24" rx="3"/><rect x="48" y="102" width="6" height="24" rx="3"/></g></svg>`
+);
+
+const SHOT_03_STILL = svgDataUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><rect width="960" height="540" fill="#12161c"/><rect x="56" y="48" width="848" height="444" rx="12" fill="#171c24" stroke="#ffffff" stroke-opacity="0.09" stroke-width="2"/><text x="104" y="116" fill="#9ba1aa" font-family="sans-serif" font-size="22" letter-spacing="2">FORMULA STEPS</text><text x="104" y="164" fill="#edeef0" font-family="sans-serif" font-size="36" font-weight="600">35 个头 · 94 只脚</text><line x1="104" y1="192" x2="856" y2="192" stroke="#ffffff" stroke-opacity="0.1" stroke-width="1.5"/><text x="104" y="254" fill="#edeef0" font-family="monospace" font-size="30">01  35 × 2 = 70</text><text x="510" y="254" fill="#9ba1aa" font-family="sans-serif" font-size="22">全部抬起 2 只脚</text><text x="104" y="324" fill="#edeef0" font-family="monospace" font-size="30">02  94 - 70 = 24</text><text x="510" y="324" fill="#9ba1aa" font-family="sans-serif" font-size="22">地上余脚皆为兔后腿</text><text x="104" y="394" fill="#e5673b" font-family="monospace" font-size="32" font-weight="700">03  24 ÷ 2 = 12 只兔</text><text x="510" y="394" fill="#9ba1aa" font-family="sans-serif" font-size="22">小鸡 = 35 - 12 = 23</text></svg>`
 );
 
 export function buildDemoDoctorReport(): DoctorReport {
@@ -24,24 +33,24 @@ export function buildDemoDoctorReport(): DoctorReport {
     warnings: 1,
     failed: 0,
     summary_lines: [
-      "✓ Python & Pillow 渲染引擎: Python 3.12 · Pillow 11.1",
-      "✓ FFmpeg / FFprobe 母带管线: ffmpeg 7.1 (loudnorm / sidechaincompress / overlay)",
-      "✓ 中文字体探测: PingFang SC (/System/Library/Fonts/PingFang.ttc)",
-      "✓ 本地工程磁盘剩余空间: 128.4 GB 可用",
-      "✓ 127.0.0.1 流媒体守护: http://127.0.0.1:54120 (HTTP 206 Range)",
-      "✓ aitoken 双站连通性: CN · cn-api (sk-cn-ab12...9f0e) · 延迟 38.4ms · 余额 ¥186.40",
-      "✓ /colab-gpu 零样本语音克隆联动: 已检测到 colab-gpu 插件",
-      "⚠ 残留临时文件检查: 演示模式（0 真实文件修改）",
+      "PASS Python & Pillow 渲染引擎: Python 3.12 · Pillow 11.1",
+      "PASS FFmpeg / FFprobe 母带管线: ffmpeg 7.1 (loudnorm / sidechaincompress / overlay)",
+      "PASS 中文字体探测: PingFang SC (/System/Library/Fonts/PingFang.ttc)",
+      "PASS 本地工程磁盘剩余空间: 128.4 GB 可用",
+      "PASS 127.0.0.1 流媒体守护: http://127.0.0.1:54120 (HTTP 206 Range)",
+      "PASS aitoken 双站连通性: 国内站 (sk-cn-ab12...9f0e) · 延迟 38.4ms · 余额 ¥186.40",
+      "PASS /colab-gpu 语音克隆联动: 已检测到 colab-gpu 插件",
+      "WARN 残留临时文件检查: 演示模式（未改动本地文件）",
     ],
     checks: [
       { id: "runtime", name: "Python & Pillow 渲染引擎", status: "pass", detail: "Python 3.12 · Pillow 11.1 (Darwin arm64)", fix_hint: "" },
-      { id: "ffmpeg", name: "FFmpeg / FFprobe 母带管线", status: "pass", detail: "ffmpeg version 7.1 · loudnorm / sidechaincompress / overlay 就绪", fix_hint: "" },
-      { id: "cjk_font", name: "中文字体探测（板书 & 字幕）", status: "pass", detail: "PingFang SC (/System/Library/Fonts/PingFang.ttc)", fix_hint: "" },
-      { id: "disk_space", name: "本地工程磁盘剩余空间", status: "pass", detail: "128.40 GB 可用 (~/avt-projects)", fix_hint: "" },
-      { id: "media_daemon", name: "127.0.0.1 流媒体与直传守护", status: "pass", detail: "http://127.0.0.1:54120 (HTTP 206 Range + 24B 随机会话令牌)", fix_hint: "" },
-      { id: "aitoken_auth", name: "aitoken 双站密钥与连通性", status: "pass", detail: "CN · cn-api (sk-cn-ab12...9f0e) · 延迟 38.4ms · 余额 ¥186.40 · 模型 12 个", fix_hint: "" },
-      { id: "colab_gpu", name: "/colab-gpu 零样本语音克隆联动", status: "pass", detail: "已检测到 colab-gpu 插件（支持 CosyVoice 2 / IndexTTS-2）", fix_hint: "" },
-      { id: "temp_hygiene", name: "残留临时文件检查", status: "warn", detail: "当前处于本地演示态预览", fix_hint: "连接 MCP 服务后可一键扫描并清理 .tmp 临时文件。" },
+      { id: "ffmpeg", name: "FFmpeg / FFprobe 母带管线", status: "pass", detail: "ffmpeg 7.1 · loudnorm / sidechaincompress / overlay 就绪", fix_hint: "" },
+      { id: "cjk_font", name: "中文字体（板书与字幕）", status: "pass", detail: "PingFang SC (/System/Library/Fonts/PingFang.ttc)", fix_hint: "" },
+      { id: "disk_space", name: "工程磁盘剩余空间", status: "pass", detail: "128.40 GB 可用 (~/avt-projects)", fix_hint: "" },
+      { id: "media_daemon", name: "本地流媒体与直传服务", status: "pass", detail: "http://127.0.0.1:54120 · HTTP 206 Range 已启用", fix_hint: "" },
+      { id: "aitoken_auth", name: "aitoken 双站密钥与连通性", status: "pass", detail: "国内站 (sk-cn-ab12...9f0e) · 延迟 38.4ms · 余额 ¥186.40 · 12 个模型", fix_hint: "" },
+      { id: "colab_gpu", name: "/colab-gpu 语音克隆联动", status: "pass", detail: "已检测到 colab-gpu 插件（CosyVoice 2 / IndexTTS-2）", fix_hint: "" },
+      { id: "temp_hygiene", name: "临时文件检查", status: "warn", detail: "本地演示预览模式", fix_hint: "连接工作台服务后可执行 .tmp 残留清理。" },
     ],
   };
 }
@@ -53,7 +62,7 @@ export function buildDemoSnapshot(opts?: { unauth?: boolean }): StudioSnapshot {
       authenticated,
       station: "cn",
       station_label: "国内站 cn.aitoken.tools",
-      station_short: "CN · cn-api",
+      station_short: "国内站",
       web_base: "https://cn.aitoken.tools",
       api_base: "https://cn-api.aitoken.tools/v1",
       currency: "CNY",
@@ -63,7 +72,7 @@ export function buildDemoSnapshot(opts?: { unauth?: boolean }): StudioSnapshot {
         cn: {
           station: "cn",
           label: "国内站 cn.aitoken.tools",
-          short_label: "CN · cn-api",
+          short_label: "国内站",
           authenticated,
           key_masked: authenticated ? "sk-cn-ab12...9f0e" : "",
           currency: "CNY",
@@ -74,7 +83,7 @@ export function buildDemoSnapshot(opts?: { unauth?: boolean }): StudioSnapshot {
         global: {
           station: "global",
           label: "国际站 aitoken.tools",
-          short_label: "Global · api",
+          short_label: "国际站",
           authenticated: false,
           key_masked: "",
           currency: "USD",
@@ -160,7 +169,7 @@ export function buildDemoSnapshot(opts?: { unauth?: boolean }): StudioSnapshot {
         },
         {
           anchor_id: "anc_voice",
-          name: "王老师 8s 专属克隆音色",
+          name: "王老师 8s 专属音色",
           asset_type: "audio",
           local_path: "/demo/assets/teacher_voice.wav",
           sha256: "c740118e",
@@ -206,7 +215,7 @@ export function buildDemoSnapshot(opts?: { unauth?: boolean }): StudioSnapshot {
                   resolution: "480p",
                   is_draft: true,
                   starred: false,
-                  poster_url: STAGE_POSTER_16_9,
+                  poster_url: SHOT_01_STILL,
                   charged_amount: 0.25,
                   prompt_used: "初版草稿：猫头鹰点名悬念（镜头略偏右）",
                   created_at: "2026-12-05T10:12:00Z",
@@ -219,7 +228,7 @@ export function buildDemoSnapshot(opts?: { unauth?: boolean }): StudioSnapshot {
                   resolution: "480p",
                   is_draft: true,
                   starred: true,
-                  poster_url: STAGE_POSTER_16_9,
+                  poster_url: SHOT_01_STILL,
                   charged_amount: 0.25,
                   prompt_used: "精修版：中景缓推，小鸡小兔眼神灵动",
                   created_at: "2026-12-05T10:15:30Z",
@@ -258,7 +267,7 @@ export function buildDemoSnapshot(opts?: { unauth?: boolean }): StudioSnapshot {
                   resolution: "1080p",
                   is_draft: false,
                   starred: true,
-                  poster_url: STAGE_POSTER_16_9,
+                  poster_url: SHOT_02_STILL,
                   charged_amount: 1.26,
                   created_at: "2026-12-05T10:18:10Z",
                 },
@@ -288,9 +297,9 @@ export function buildDemoSnapshot(opts?: { unauth?: boolean }): StudioSnapshot {
                 badge: "抬脚法 · 分步公式推导",
                 title: "鸡兔同笼：35 个头，94 只脚",
                 steps: [
-                  { expr: "① 35 × 2 = 70 (只)", note: "全部抬起 2 只脚" },
-                  { expr: "② 94 - 70 = 24 (只)", note: "地上剩下的全是兔子后腿" },
-                  { expr: "③ 24 ÷ 2 = 12 (只兔)", note: "小鸡 = 35 - 12 = 23 只" },
+                  { expr: "35 × 2 = 70 (只)", note: "全部抬起 2 只脚" },
+                  { expr: "94 - 70 = 24 (只)", note: "地上剩下的全是兔子后腿" },
+                  { expr: "24 ÷ 2 = 12 (只兔)", note: "小鸡 = 35 - 12 = 23 只" },
                 ],
                 takeaway: "吹哨齐抬两只脚，剩脚除以二得兔！",
               },
@@ -304,7 +313,7 @@ export function buildDemoSnapshot(opts?: { unauth?: boolean }): StudioSnapshot {
                   template: "formula_steps",
                   resolution: "1920x1080",
                   is_draft: false,
-                  poster_url: STAGE_POSTER_16_9,
+                  poster_url: SHOT_03_STILL,
                   charged_amount: 0.0,
                   created_at: "2026-12-05T10:19:02Z",
                 },
@@ -350,7 +359,7 @@ export function buildDemoSnapshot(opts?: { unauth?: boolean }): StudioSnapshot {
         srt_path: "/demo/exports/edu_chicken_rabbit.srt",
         vtt_path: "/demo/exports/edu_chicken_rabbit.vtt",
         cover_jpg: "/demo/exports/edu_chicken_rabbit_cover.jpg",
-        cover_jpg_url: STAGE_POSTER_16_9,
+        cover_jpg_url: SHOT_01_STILL,
         animatic_mp4: "/demo/exports/edu_chicken_rabbit_animatic.mp4",
         subtitles_burned: true,
         subtitle_count: 6,
@@ -400,7 +409,7 @@ export function buildDemoSnapshot(opts?: { unauth?: boolean }): StudioSnapshot {
         { entry_id: "led_02", timestamp: "2026-12-05T10:10:05Z", operation: "image_anchor", model: "seedream-5.5", resolution: "1920x1080", is_draft: false, simulated: false, currency: "CNY", amount: 0.15, note: "定妆图生成: anc_owl" },
         { entry_id: "led_03", timestamp: "2026-12-05T10:12:00Z", operation: "ai_video", shot_id: "s01", take_number: 1, model: "seedance-2.5", resolution: "480p", is_draft: true, simulated: false, currency: "CNY", amount: 0.25, task_id: "vid_demo_001", note: "480p 样片试拍" },
         { entry_id: "led_04", timestamp: "2026-12-05T10:15:30Z", operation: "ai_video", shot_id: "s01", take_number: 2, model: "seedance-2.5", resolution: "480p", is_draft: true, simulated: false, currency: "CNY", amount: 0.25, task_id: "vid_demo_002", note: "480p 样片重拍" },
-        { entry_id: "led_05", timestamp: "2026-12-05T10:18:10Z", operation: "draft_upgrade", shot_id: "s02", take_number: 1, model: "seedance-2.5", resolution: "1080p", is_draft: false, simulated: false, currency: "CNY", amount: 1.26, task_id: "vid_demo_003", note: "原种子无损直升 1080p" },
+        { entry_id: "led_05", timestamp: "2026-12-05T10:18:10Z", operation: "draft_upgrade", shot_id: "s02", take_number: 1, model: "seedance-2.5", resolution: "1080p", is_draft: false, simulated: false, currency: "CNY", amount: 1.26, task_id: "vid_demo_003", note: "原种子直升 1080p" },
       ],
     },
     recent_projects: [
@@ -411,9 +420,9 @@ export function buildDemoSnapshot(opts?: { unauth?: boolean }): StudioSnapshot {
       { id: "ip_voice_01", name: "王老师温和女声 8s", asset_type: "audio", tags: ["配音", "网课"], local_path: "/demo/ip/voice.wav", sha256: "c740118e" },
     ],
     starter_templates: [
-      { id: "edu_chicken_rabbit", track: "education", badge: "教育精品课", title: "60秒趣味讲题：鸡兔同笼抬脚魔法", subtitle: "AI情景动画 + 纯代码分步竖式板书（16:9）", aspect_ratio: "16:9", resolution: "1080p", budget_limit: 20, chapters: [] },
-      { id: "ecom_thermos_ad", track: "ecommerce", badge: "商品带货广告", title: "15秒痛点带货：纯钛轻量保温杯", subtitle: "9:16 竖屏抖音安全区 · 480p样片 + 参数卡", aspect_ratio: "9:16", resolution: "1080p", budget_limit: 15, chapters: [] },
-      { id: "cg_boss_awakening", track: "game_cg", badge: "游戏 CG 过场", title: "宽银幕 Boss 登场：深渊领主苏醒", subtitle: "21:9 电影画幅 · 尾帧续接 + 章节黑幕", aspect_ratio: "21:9", resolution: "1080p", budget_limit: 30, chapters: [] },
+      { id: "edu_chicken_rabbit", track: "education", badge: "教育课", title: "60秒趣味讲题：鸡兔同笼抬脚魔法", subtitle: "AI情景动画 + 纯代码分步竖式板书（16:9）", aspect_ratio: "16:9", resolution: "1080p", budget_limit: 20, chapters: [] },
+      { id: "ecom_thermos_ad", track: "ecommerce", badge: "商品广告", title: "15秒痛点带货：纯钛轻量保温杯", subtitle: "9:16 竖屏抖音安全区 · 480p样片 + 参数卡", aspect_ratio: "9:16", resolution: "1080p", budget_limit: 15, chapters: [] },
+      { id: "cg_boss_awakening", track: "game_cg", badge: "游戏 CG", title: "宽银幕 Boss 登场：深渊领主苏醒", subtitle: "21:9 电影画幅 · 尾帧续接 + 章节黑幕", aspect_ratio: "21:9", resolution: "1080p", budget_limit: 30, chapters: [] },
     ],
   };
 }

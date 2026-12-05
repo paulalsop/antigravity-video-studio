@@ -528,8 +528,112 @@ async def test_concurrent_budget_floor_race_protection(
         app.close()
 
 
+async def test_v030_list_projects_auto_animatic_and_compact_recommendations(tmp_path: Path) -> None:
+    """Verify v0.3.0 AI ergonomics: avt_list_projects disk discovery, auto_animatic 1-call pre-vis & recommended_next_step."""
+    data_dir = tmp_path / "data"
+    projects_root = tmp_path / "projects"
+    app = AVTStudioApp(
+        data_dir=data_dir,
+        projects_root=projects_root,
+        start_media_daemon=False,
+    )
+    try:
+        # 1. Empty workspace listing returns clean recommended_next_step
+        empty_list = _parse_resp(await app.handle_tool_call("avt_list_projects", {}))
+        assert empty_list["ok"] is True
+        assert empty_list["count"] == 0
+        assert "avt_create_project" in empty_list["recommended_next_step"]
+
+        # 2. Seed an unregistered project directly on disk inside projects_root to test cross-session discovery
+        disk_dir = projects_root / "unregistered_cg"
+        disk_dir.mkdir(parents=True)
+        (disk_dir / "project.json").write_text(
+            json.dumps(
+                {
+                    "project_id": "unregistered_cg",
+                    "slug": "unregistered_cg",
+                    "title": "深渊 Boss 过场",
+                    "track": "game_cg",
+                    "aspect_ratio": "21:9",
+                    "charged_amount": 3.45,
+                    "updated_at": "2026-12-01T08:00:00Z",
+                    "chapters": [{"chapter_id": "ch01", "title": "Act I", "shots": [{"shot_id": "s01", "status": "succeeded"}]}],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        # 3. Single-call avt_create_project(..., auto_animatic=True) creates + validates + builds $0 Animatic MP4
+        created = _parse_resp(
+            await app.handle_tool_call(
+                "avt_create_project",
+                {
+                    "title": "鸡兔同笼一镜直达预演",
+                    "slug": "edu_auto_anim",
+                    "track": "education",
+                    "aspect_ratio": "16:9",
+                    "auto_animatic": True,
+                    "animatic_resolution": "480p",
+                    "chapters": [
+                        {
+                            "chapter_id": "ch01",
+                            "title": "第1章",
+                            "shots": [
+                                {
+                                    "shot_id": "s01",
+                                    "title": "公式板书",
+                                    "kind": "motion_card",
+                                    "duration": 1.2,
+                                    "motion_template": "formula_steps",
+                                    "dialogue": "全部抬起两只脚，剩下全是小兔子。",
+                                    "motion_payload": {"title": "鸡兔同笼", "steps": ["35×2=70", "94-70=24"]},
+                                }
+                            ],
+                        }
+                    ],
+                },
+            )
+        )
+        assert created["ok"] is True
+        assert "animatic" in created
+        assert created["animatic"]["cost"] == 0.0
+        assert Path(created["animatic"]["animatic_mp4"]).exists()
+        assert "recommended_next_step" in created and "open_video_studio" in created["recommended_next_step"]
+
+        # 4. avt_list_projects discovers both registered & disk-only projects with rich fields & track filter
+        listed = _parse_resp(await app.handle_tool_call("avt_list_projects", {}))
+        assert listed["ok"] is True
+        assert listed["count"] == 2
+        by_slug = {p["slug"]: p for p in listed["projects"]}
+        assert "edu_auto_anim" in by_slug and "unregistered_cg" in by_slug
+        assert by_slug["unregistered_cg"]["total_cost"] == 3.45
+        assert by_slug["unregistered_cg"]["shot_count"] == 1
+        assert by_slug["unregistered_cg"]["project_dir"] == str(disk_dir.resolve())
+
+        cg_only = _parse_resp(await app.handle_tool_call("avt_list_projects", {"track": "game_cg"}))
+        assert cg_only["count"] == 1
+        assert cg_only["projects"][0]["slug"] == "unregistered_cg"
+
+        # 5. avt_validate_storyboard includes recommended_next_step
+        val = _parse_resp(await app.handle_tool_call("avt_validate_storyboard", {"project_id": "edu_auto_anim"}))
+        assert val["ok"] is True
+        assert val["validation"]["valid"] is True
+        assert "recommended_next_step" in val
+
+        # 6. Render the motion shot and verify avt_compose_video returns token-efficient summary + recommended_next_step
+        await app.handle_tool_call("avt_render_motion_shot", {"project_id": "edu_auto_anim", "shot_id": "s01"})
+        comp = _parse_resp(await app.handle_tool_call("avt_compose_video", {"project_id": "edu_auto_anim", "fps": 30}))
+        assert comp["ok"] is True
+        assert "project_summary" in comp
+        assert "project" not in comp  # Compact for LLM token efficiency
+        assert "recommended_next_step" in comp
+        assert Path(comp["deliverables"]["subtitled_mp4"]).exists()
+    finally:
+        app.close()
+
+
 def test_skill_tool_names_100pct_synced_and_launcher_smoke(tmp_path: Path) -> None:
-    """Verify every tool referenced in skills/avt/SKILL.md is registered & model-visible, and launchers work."""
+    """Verify every tool referenced in skills/avt/SKILL.md is registered & model-visible, SKILL <= 150 lines, and launchers work."""
     import re
 
     repo_root = Path(__file__).resolve().parent.parent.parent
@@ -544,10 +648,15 @@ def test_skill_tool_names_100pct_synced_and_launcher_smoke(tmp_path: Path) -> No
                 model_visible.add(t.name)
 
         skill_text = (repo_root / "skills" / "avt" / "SKILL.md").read_text(encoding="utf-8")
+        assert len(skill_text.splitlines()) <= 150, f"SKILL.md must stay <= 150 lines, got {len(skill_text.splitlines())}"
         mentioned = set(re.findall(r"`(avt_[a-z0-9_]+|open_video_studio)`", skill_text))
-        assert len(mentioned) >= 15
+        assert len(mentioned) >= 18
         missing = mentioned - model_visible
         assert not missing, f"SKILL.md references non-model-visible or missing tools: {missing}"
+        # Verify all 4 reference playbooks exist and are linked from SKILL.md
+        for ref_name in ("track-education.md", "track-ecommerce.md", "track-game-cg.md", "prompt-recipes.md"):
+            assert (repo_root / "skills" / "avt" / "references" / ref_name).exists(), f"Missing {ref_name}"
+            assert ref_name in skill_text, f"SKILL.md should link {ref_name}"
 
         # Validate plugin.json & mcp_config.json
         pjson = json.loads((repo_root / "plugin.json").read_text(encoding="utf-8"))

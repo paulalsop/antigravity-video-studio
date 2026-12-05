@@ -46,7 +46,7 @@ from project_engine import (
 from redaction import install_log_redaction, redact_obj, redact_text
 
 UI_RESOURCE_URI = "ui://avt/app.html"
-SERVER_VERSION = "0.2.0"
+SERVER_VERSION = "0.3.0"
 
 logger = install_log_redaction("avt")
 
@@ -404,6 +404,31 @@ def _make_tool(
 def _json_result(data: Any) -> list[types.TextContent]:
     safe = redact_obj(data)
     return [types.TextContent(type="text", text=json.dumps(safe, indent=2, ensure_ascii=False))]
+
+
+def _recommend_next_step_from_validation(validation: dict[str, Any], project_id: str, *, animatic_ready: bool = False) -> str:
+    """Return a concise, actionable next tool suggestion for the AI agent."""
+    blockers = validation.get("blocking_errors") or []
+    if blockers:
+        first = blockers[0]
+        return (
+            f"Fix blocking error '{first.get('code')}' on {first.get('shot_id') or 'project'} "
+            f"via avt_update_shot or avt_prepare_anchor before running paid shots."
+        )
+    est = validation.get("cost_estimate") or {}
+    if not animatic_ready:
+        return (
+            f"Run avt_preview_animatic(project_id='{project_id}') for $0 pacing review or open_video_studio(project_id='{project_id}'), "
+            f"then run avt_run_shots(project_id='{project_id}', draft=True"
+            + (", pilot_only=True" if est.get("recommend_pilot_first") else "")
+            + ")."
+        )
+    return (
+        f"Open open_video_studio(project_id='{project_id}') to review the $0 Animatic, then run "
+        f"avt_run_shots(project_id='{project_id}', draft=True"
+        + (", pilot_only=True" if est.get("recommend_pilot_first") else "")
+        + ")."
+    )
 
 
 def _summarize_project_compact(project: dict[str, Any]) -> dict[str, Any]:
@@ -876,7 +901,7 @@ class AVTStudioApp:
             # --- Panel, Health & Account Tools (Model + UI) ---
             _make_tool(
                 "open_video_studio",
-                "Open the commercial 3-column Antigravity Video Studio workbench (aux_pane & global) showing live station & balance, storyboard, 5D prompt inspector, cost ledger, and asset vault.",
+                "Open the 3-column Antigravity Video Studio workbench (aux_pane & global) with NLE filmstrip timeline, live monitor, 5D inspector, and asset vault. When to use: at key human review milestones (anchor crop check, $0 Animatic review, Take selection/1080p upgrade, or final export). Tip: pass project_id to focus a specific project immediately.",
                 {
                     "type": "object",
                     "properties": {
@@ -886,8 +911,29 @@ class AVTStudioApp:
                 meta=pane_meta,
             ),
             _make_tool(
+                "avt_list_projects",
+                "Discover and list recent video projects across ~/avt-projects and the studio index (slug, title, track, shot_count, total_cost, updated_at, project_dir). When to use: at the start of a new conversation when the user wants to resume, edit, or inspect a previous video without manually pasting a folder path.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "track": {
+                            "type": "string",
+                            "enum": ["education", "ecommerce", "game_cg"],
+                            "description": "Optional filter by creative vertical track.",
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 50,
+                            "default": 20,
+                            "description": "Maximum number of recent projects to return (default 20).",
+                        },
+                    },
+                },
+            ),
+            _make_tool(
                 "avt_doctor",
-                "One-click diagnostic health check for FFmpeg/ffprobe/filters, CJK fonts, disk space, local media_daemon, aitoken dual-station routing/balance, /colab-gpu availability, and stale temp files. Returns both human summary_lines and machine-readable checks with fix_hint.",
+                "Run a full-stack diagnostic check for FFmpeg/filters, CJK fonts, disk space, media_daemon, aitoken connectivity/balance, /colab-gpu availability, and orphaned .tmp files. When to use: on first setup or whenever FFmpeg, fonts, or API network errors occur. Tip: pass auto_cleanup_tmp=True to reclaim stale temp files.",
                 {
                     "type": "object",
                     "properties": {
@@ -899,7 +945,7 @@ class AVTStudioApp:
             ),
             _make_tool(
                 "avt_status",
-                "Check dual-station auth status (cn.aitoken.tools CNY / aitoken.tools USD), live balance & frozen quota, budget guardrails, FFmpeg readiness, and active project summary.",
+                "Inspect dual-station auth status (CN CNY / Global USD), live balance & frozen quota, budget guardrails, FFmpeg readiness, recent projects, and active project summary. When to use: as your fast first call before proposing a storyboard or budget estimate.",
                 {
                     "type": "object",
                     "properties": {
@@ -909,7 +955,7 @@ class AVTStudioApp:
             ),
             _make_tool(
                 "avt_login",
-                "Start one-click loopback browser authorization for aitoken.tools / cn.aitoken.tools or open the private API Key card. NEVER ask the user to paste raw API keys into chat.",
+                "Open the secure login & API Key card (loopback browser auth or private 0600 key input) for cn.aitoken.tools / aitoken.tools. When to use: when avt_status reports authenticated=false and the user wants paid AI video shots. Guardrail: NEVER ask the user to paste raw API keys into chat.",
                 {
                     "type": "object",
                     "properties": {
@@ -921,7 +967,7 @@ class AVTStudioApp:
             ),
             _make_tool(
                 "avt_guardrails",
-                "View or update budget safety guardrails (account minimum balance floor, default single-project cap, pilot-chapter gate for long videos).",
+                "View or update financial safety guardrails (account minimum balance floor, default single-project spend cap, Chapter-1 pilot gate). When to use: when the user wants to raise/lower budget limits or disable the pilot gate.",
                 {
                     "type": "object",
                     "properties": {
@@ -935,7 +981,7 @@ class AVTStudioApp:
             # --- Full Production Pipeline Tools (Model Visible) ---
             _make_tool(
                 "avt_create_project",
-                "Create or update a structured video production project (Project -> Chapter[] -> Shot[]) mixing AI video shots and $0.00 pure-code 60fps motion cards. Automatically runs pre-flight storyboard validation and returns an itemized cost forecast.",
+                "Create or update a structured video project (Project -> Chapter[] -> Shot[]) combining AI video shots and $0.00 pure-code 60fps motion cards, automatically validating the storyboard and forecasting cost. When to use: immediately after presenting/confirming the storyboard plan. Tip: pass auto_animatic=True to create, validate, and synthesize the $0 Animatic rough-cut in 1 single tool call.",
                 {
                     "type": "object",
                     "required": ["title", "chapters"],
@@ -946,6 +992,17 @@ class AVTStudioApp:
                         "aspect_ratio": {"type": "string", "enum": ["16:9", "9:16", "21:9", "1:1"], "default": "16:9"},
                         "resolution": {"type": "string", "enum": ["480p", "720p", "1080p"], "default": "1080p"},
                         "budget_limit": {"type": "number", "minimum": 0.5, "description": "Hard spend ceiling for this project in active station currency."},
+                        "auto_animatic": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "Set true to immediately synthesize the $0.00 Animatic preview MP4 in the same call when validation passes.",
+                        },
+                        "animatic_resolution": {
+                            "type": "string",
+                            "enum": ["480p", "720p", "1080p"],
+                            "default": "720p",
+                            "description": "Resolution used when auto_animatic=True (default 720p).",
+                        },
                         "chapters": {"type": "array", "items": _CHAPTER_ITEM_SCHEMA, "minItems": 1},
                         "anchors": {
                             "type": "array",
@@ -966,7 +1023,7 @@ class AVTStudioApp:
             ),
             _make_tool(
                 "avt_validate_storyboard",
-                "Run pre-flight storyboard validation BEFORE spending any credits: checks duration bounds, aspect consistency, reference_audio visual-input constraints, chaining order, and budget/floor/pilot guardrails.",
+                "Run pre-flight validation BEFORE spending credits: checks shot durations, aspect alignment, reference_audio visual-input constraints, chaining order, and budget/pilot guardrails. When to use: after editing shots/anchors and before calling avt_run_shots.",
                 {
                     "type": "object",
                     "properties": {
@@ -976,7 +1033,7 @@ class AVTStudioApp:
             ),
             _make_tool(
                 "avt_prepare_anchor",
-                "Register a local product/character image, video, or voice clip (with SHA256 dedup upload to /v1/assets), OR generate a fresh character/first-frame anchor via /v1/images/generations and adapt aspect ratio for Seedance 2.5.",
+                "Register a local product/character image, video, or voice clip (with SHA256 dedup upload) OR generate a fresh character/first-frame image via /v1/images/generations adapted to project aspect ratio. When to use: before AI video generation whenever visual or voice consistency matters. Guardrail: use crop_mode='blur_pad' for vertical product photos to avoid clipping packaging edges.",
                 {
                     "type": "object",
                     "required": ["anchor_id", "name"],
@@ -995,7 +1052,7 @@ class AVTStudioApp:
             ),
             _make_tool(
                 "avt_update_shot",
-                "Update 5D structured prompt fields, dialogue/subtitles, model/draft settings on a single shot, switch active Take, or reorder shots without resending the full project JSON.",
+                "Patch 5D prompt fields, synced dialogue/subtitles, model/draft flags on a single shot, switch active Take, or reorder a shot without resending full project JSON. When to use: when applying a user edit or [AVT 导演修改单] from the workbench.",
                 {
                     "type": "object",
                     "properties": {
@@ -1012,7 +1069,7 @@ class AVTStudioApp:
             ),
             _make_tool(
                 "avt_render_motion_shot",
-                "Render a $0.00 pure-code 60fps motion card (formula_steps, concept_diagram, quiz_recap, spec_callout, price_cta, cinematic_title, animatic_card) locally via Pillow + FFmpeg.",
+                "Render a $0.00 pure-code 60fps motion graphic clip (formula_steps, concept_diagram, quiz_recap, spec_callout, price_cta, cinematic_title, animatic_card) locally via Pillow + FFmpeg. When to use: for any math derivation, diagram, product spec list, price CTA, or title card so text is 100% crisp and free.",
                 {
                     "type": "object",
                     "properties": {
@@ -1029,7 +1086,7 @@ class AVTStudioApp:
             ),
             _make_tool(
                 "avt_preview_animatic",
-                "Synthesize a $0.00 cost full-film Animatic rough-cut preview MP4 in seconds using dynamic storyboard cards, bound anchor images (Ken Burns motion), real motion cards, subtitles (.srt/.vtt) & optional BGM — review pacing BEFORE spending any paid video credits!",
+                "Synthesize a $0.00 full-film Animatic rough-cut MP4 in seconds (storyboard cards, Ken Burns anchors, real motion cards, subtitles & optional BGM). When to use: BEFORE paid video generation so the user can approve pacing, dialogue speed, and structure at zero cost.",
                 {
                     "type": "object",
                     "properties": {
@@ -1044,7 +1101,7 @@ class AVTStudioApp:
             ),
             _make_tool(
                 "avt_run_shots",
-                "Submit & poll AI video shots and/or render motion cards with resumable checkpoints, Seedance 2.5 480p draft mode, force_reroll for new Takes, dry_run simulation, dependency-aware concurrency, and budget/pilot guardrails.",
+                "Execute AI video generation and/or pure-code motion cards with checkpoint resume, 480p draft mode, force_reroll (preserves all previous Takes), dry_run simulation, and budget/pilot guardrails. When to use: ONLY after user approves the budget/storyboard. Guardrail: default to draft=True (480p) first; use pilot_only=True on multi-chapter projects.",
                 {
                     "type": "object",
                     "properties": {
@@ -1063,7 +1120,7 @@ class AVTStudioApp:
             ),
             _make_tool(
                 "avt_cancel_run",
-                "Cancel an in-flight batch generation run cleanly, releasing reserved budget, attempting upstream cancellation, and cleaning up partial .tmp files.",
+                "Cleanly cancel an in-flight batch generation run, releasing reserved budget, attempting upstream cancellation, and deleting partial .tmp files. When to use: when the user asks to abort or pause an ongoing batch.",
                 {
                     "type": "object",
                     "properties": {
@@ -1073,7 +1130,7 @@ class AVTStudioApp:
             ),
             _make_tool(
                 "avt_upgrade_draft",
-                "Losslessly upgrade a confirmed 480p Seedance 2.5 draft Take to 1080p using its original seed via draft_task_id.",
+                "Losslessly upgrade an approved 480p Seedance 2.5 draft Take to 1080p using its original seed via draft_task_id. When to use: right after the user selects winning 480p draft Takes and approves final HD production.",
                 {
                     "type": "object",
                     "required": ["shot_id"],
@@ -1087,7 +1144,7 @@ class AVTStudioApp:
             ),
             _make_tool(
                 "avt_extract_frame",
-                "Extract an HD cover image (cover.jpg) from a shot/master video at a given timestamp, OR extract a shot's final frame and bind it to chain seamlessly into the next shot.",
+                "Extract an HD cover image (cover.jpg) at a specific timestamp, OR extract a shot's final frame and bind it as the next shot's first_frame for seamless continuity. When to use: to capture a high-CTR video thumbnail (action='cover') or chain CG/action beats seamlessly (action='chain_to_next').",
                 {
                     "type": "object",
                     "required": ["shot_id"],
@@ -1106,7 +1163,7 @@ class AVTStudioApp:
             ),
             _make_tool(
                 "avt_compose_video",
-                "Master the project via FFmpeg: normalize VFR/SAR/audio, apply BGM voice ducking & EBU R128 loudnorm, paginate & burn CJK subtitles, write MP4 chapter bookmarks, extract HD cover.jpg, and export subtitled .mp4 + clean .mp4 + .srt + .vtt + chapter packs. Supports one-click platform presets.",
+                "Master the final video locally via FFmpeg: normalize VFR/SAR/silent clips, apply BGM voice ducking & EBU R128 loudnorm, burn paginated CJK subtitles, write MP4 chapter bookmarks, extract cover.jpg, and export subtitled .mp4 + clean .mp4 + .srt + .vtt + chapter packs. When to use: once all shots have approved Takes. Tip: pass platform_preset ('douyin_9x16', 'bilibili_16x9', 'cinema_21x9', 'square_1x1') for 1-click platform delivery.",
                 {
                     "type": "object",
                     "properties": {
@@ -1128,7 +1185,7 @@ class AVTStudioApp:
             ),
             _make_tool(
                 "avt_cost_ledger",
-                "Inspect the full itemized Cost Ledger for the project (timestamps, models, shots, draft vs final HD vs $0 motion/simulated entries, and total spend vs budget cap).",
+                "Inspect the itemized Cost Ledger for a project (timestamps, models, shots, 480p draft vs 1080p HD vs $0 renders, and total spend vs budget cap). When to use: when summarizing final spend or auditing costs with the user.",
                 {
                     "type": "object",
                     "properties": {
@@ -1138,7 +1195,7 @@ class AVTStudioApp:
             ),
             _make_tool(
                 "avt_colab_voice_script",
-                "Generate a zero-shot voice cloning batch script (CosyVoice 2 / IndexTTS-2) for /colab-gpu saved to disk, OR bind completed voice_result_manifest.json back onto project shots.",
+                "Generate a CosyVoice 2 / IndexTTS-2 zero-shot voice cloning batch script for /colab-gpu (saved to disk to conserve tokens) OR bind completed voice_result_manifest.json WAVs back onto project shots. When to use: ONLY when the user explicitly requests cloning a specific teacher/brand voice across shots.",
                 {
                     "type": "object",
                     "properties": {
@@ -1446,6 +1503,27 @@ class AVTStudioApp:
                 snap = await self.get_studio_snapshot(args.get("project_id"), fetch_remote=True)
                 return _json_result({"ok": True, "view": "studio", "snapshot": snap})
 
+            if name == "avt_list_projects":
+                projects = self.projects.list_projects(
+                    scan_disk=True,
+                    track=args.get("track"),
+                    limit=int(args.get("limit") or 20),
+                )
+                next_step = (
+                    f"Resume a project by passing project_id='{projects[0]['project_id']}' to avt_status, open_video_studio, avt_update_shot, or avt_run_shots."
+                    if projects
+                    else "No existing projects found. Call avt_create_project to start a new video project."
+                )
+                return _json_result(
+                    {
+                        "ok": True,
+                        "count": len(projects),
+                        "projects_root": str(self.projects.default_projects_root.resolve()),
+                        "projects": projects,
+                        "recommended_next_step": next_step,
+                    }
+                )
+
             if name in ("avt_doctor", "app_run_doctor"):
                 report = await self.run_doctor(
                     test_connectivity=bool(args.get("test_connectivity", True)),
@@ -1522,21 +1600,56 @@ class AVTStudioApp:
                 self.media_daemon.register_root(pdir)
                 auth_st = self.auth_store.get_public_status()
                 validation = validate_storyboard(proj, budget_guard=self.budget_guard, currency=auth_st["currency"])
-                return _json_result(
-                    {
-                        "ok": True,
-                        "project_id": proj["project_id"],
-                        "project_dir": str(pdir),
-                        "cost_estimate": validation["cost_estimate"],
-                        "validation": {
-                            "valid": validation["valid"],
-                            "blocking_errors": validation["blocking_errors"],
-                            "warnings": validation["warnings"],
-                            "summary": validation["summary"],
-                        },
-                        "project_summary": _summarize_project_compact(proj),
-                    }
-                )
+
+                animatic_payload: dict[str, Any] | None = None
+                if bool(args.get("auto_animatic", False)) and validation["valid"]:
+                    anim_res = str(args.get("animatic_resolution") or "720p")
+                    animatic_payload = await asyncio.to_thread(
+                        compose_animatic_preview,
+                        project=proj,
+                        project_dir=pdir,
+                        fps=24,
+                        resolution=anim_res,
+                    )
+                    proj.setdefault("deliverables", {})["animatic_mp4"] = animatic_payload["animatic_mp4"]
+                    append_ledger_entry(
+                        proj,
+                        operation="animatic_dry_run",
+                        model="code:animatic_card",
+                        amount=0.0,
+                        currency=auth_st["currency"],
+                        resolution=anim_res,
+                        simulated=True,
+                        note=f"$0 预演片自动合成（{animatic_payload['shots_rendered']} 镜，{animatic_payload['duration']}s）",
+                    )
+                    self.projects.save_project(proj, pdir)
+                    animatic_payload["animatic_mp4_url"] = self.media_daemon.media_url_for(
+                        animatic_payload["animatic_mp4"]
+                    )
+                    animatic_payload["srt_path_url"] = self.media_daemon.media_url_for(animatic_payload["srt_path"])
+                    animatic_payload["vtt_path_url"] = self.media_daemon.media_url_for(animatic_payload["vtt_path"])
+
+                resp_body: dict[str, Any] = {
+                    "ok": True,
+                    "project_id": proj["project_id"],
+                    "project_dir": str(pdir),
+                    "cost_estimate": validation["cost_estimate"],
+                    "validation": {
+                        "valid": validation["valid"],
+                        "blocking_errors": validation["blocking_errors"],
+                        "warnings": validation["warnings"],
+                        "summary": validation["summary"],
+                    },
+                    "project_summary": _summarize_project_compact(proj),
+                    "recommended_next_step": _recommend_next_step_from_validation(
+                        validation,
+                        proj["project_id"],
+                        animatic_ready=animatic_payload is not None,
+                    ),
+                }
+                if animatic_payload is not None:
+                    resp_body["animatic"] = animatic_payload
+                return _json_result(resp_body)
 
             if name in ("avt_validate_storyboard", "app_validate_storyboard"):
                 proj, pdir = self.projects.load_project(args.get("project_id"))
@@ -1553,7 +1666,14 @@ class AVTStudioApp:
                     currency=auth_st["currency"],
                     available_balance=avail_bal,
                 )
-                return _json_result({"ok": True, "project_id": proj["project_id"], "validation": val})
+                return _json_result(
+                    {
+                        "ok": True,
+                        "project_id": proj["project_id"],
+                        "validation": val,
+                        "recommended_next_step": _recommend_next_step_from_validation(val, proj["project_id"]),
+                    }
+                )
 
             if name == "avt_prepare_anchor":
                 proj, pdir = self.projects.load_project(args.get("project_id"))
@@ -1721,7 +1841,14 @@ class AVTStudioApp:
                 anim["animatic_mp4_url"] = self.media_daemon.media_url_for(anim["animatic_mp4"])
                 anim["srt_path_url"] = self.media_daemon.media_url_for(anim["srt_path"])
                 anim["vtt_path_url"] = self.media_daemon.media_url_for(anim["vtt_path"])
-                payload: dict[str, Any] = {"ok": True, "animatic": anim}
+                payload: dict[str, Any] = {
+                    "ok": True,
+                    "animatic": anim,
+                    "recommended_next_step": (
+                        f"Call open_video_studio(project_id='{proj['project_id']}') so the user can review the $0 Animatic, "
+                        f"then run avt_run_shots(project_id='{proj['project_id']}', draft=True) once timing is approved."
+                    ),
+                }
                 if name == "app_preview_animatic":
                     payload["project"] = self._enrich_project_urls(proj, pdir)
                 else:
@@ -1757,11 +1884,31 @@ class AVTStudioApp:
                     available_balance=avail_bal,
                 )
                 proj, pdir = self.projects.load_project(str(pdir))
+                summary = _summarize_project_compact(proj)
+                all_done = summary["total_shots"] > 0 and summary["succeeded_shots"] == summary["total_shots"]
+                has_drafts = any(
+                    (s.get("takes") and s["takes"][s["active_take_index"]].get("is_draft"))
+                    for ch in (proj.get("chapters") or [])
+                    for s in (ch.get("shots") or [])
+                    if s.get("takes") and 0 <= int(s.get("active_take_index", -1)) < len(s["takes"])
+                )
+                if run_res.get("paused_reason"):
+                    next_step = f"Run paused ({run_res['paused_reason']}). Check avt_status / avt_guardrails or confirm pilot before resuming."
+                elif has_drafts:
+                    next_step = (
+                        f"Open open_video_studio(project_id='{proj['project_id']}') to review 480p drafts, then call "
+                        f"avt_upgrade_draft(project_id='{proj['project_id']}', shot_id=...) on winning Takes before avt_compose_video."
+                    )
+                elif all_done:
+                    next_step = f"All shots succeeded. Call avt_compose_video(project_id='{proj['project_id']}') to master final MP4/SRT/VTT deliverables."
+                else:
+                    next_step = f"Inspect remaining pending/failed shots and resume via avt_run_shots(project_id='{proj['project_id']}')."
                 return _json_result(
                     {
                         "ok": True,
                         "run": run_res,
-                        "project_summary": _summarize_project_compact(proj),
+                        "project_summary": summary,
+                        "recommended_next_step": next_step,
                         "project": self._enrich_project_urls(proj, pdir),
                     }
                 )
@@ -1853,13 +2000,19 @@ class AVTStudioApp:
                 proj["deliverables"] = deliv
                 self.projects.save_project(proj, pdir)
                 enriched = self._enrich_project_urls(proj, pdir)
-                return _json_result(
-                    {
-                        "ok": True,
-                        "deliverables": enriched["deliverables"],
-                        "project": enriched,
-                    }
-                )
+                comp_resp: dict[str, Any] = {
+                    "ok": True,
+                    "project_id": proj["project_id"],
+                    "deliverables": enriched["deliverables"],
+                    "project_summary": _summarize_project_compact(proj),
+                    "recommended_next_step": (
+                        f"Present exported file paths (subtitled_mp4, clean_mp4, srt_path, vtt_path, cover_jpg) and call "
+                        f"open_video_studio(project_id='{proj['project_id']}') so the user can preview or save copies to Desktop."
+                    ),
+                }
+                if name == "app_compose_project":
+                    comp_resp["project"] = enriched
+                return _json_result(comp_resp)
 
             if name == "avt_cost_ledger":
                 proj, _ = self.projects.load_project(args.get("project_id"))

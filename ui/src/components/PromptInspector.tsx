@@ -1,5 +1,15 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import type { GuardrailsConfig, QuotaInfo, Shot, VideoProject } from "../types";
+import {
+  IconAlert,
+  IconCheck,
+  IconChevronDown,
+  IconChevronUp,
+  IconImage,
+  IconMic,
+  IconRotateCcw,
+  IconSend,
+} from "./Icons";
 
 interface PromptInspectorProps {
   project: VideoProject;
@@ -15,19 +25,19 @@ interface PromptInspectorProps {
 }
 
 const STYLE_PRESETS: Record<string, string[]> = {
-  education: ["皮克斯 3D 卡通", "吉卜力绘本水彩", "科普 3D 扁平", "明亮清晨草地", "温暖柔和棚拍"],
-  ecommerce: ["商业微距流光", "棚拍高反差质感", "自然居家实景", "电影级浅景深", "极简高级白"],
-  game_cg: ["UE5 暗黑写实", "电影宽银幕史诗", "高燃粒子爆发", "赛博霓虹暗调", "国风水墨厚涂"],
+  education: ["皮克斯 3D 卡通", "吉卜力绘本水彩", "科普 3D 扁平", "明亮清晨草地", "柔和棚拍"],
+  ecommerce: ["微距流光", "高反差棚拍", "自然居家实景", "电影浅景深", "极简纯白"],
+  game_cg: ["UE5 暗黑写实", "电影宽银幕", "高燃粒子爆发", "赛博霓虹暗调", "国风水墨"],
 };
 
 const MOTION_TEMPLATES = [
-  { id: "formula_steps", label: "数学公式分步板书" },
-  { id: "concept_diagram", label: "知识图谱/对比卡片" },
-  { id: "quiz_recap", label: "互动提问与口诀卡" },
-  { id: "spec_callout", label: "商品卖点胶囊飞入" },
-  { id: "price_cta", label: "价格对比促销 CTA" },
-  { id: "cinematic_title", label: "游戏CG黑幕章节卡" },
-  { id: "animatic_card", label: "$0 分镜预演卡片" },
+  { id: "formula_steps", label: "公式分步板书" },
+  { id: "concept_diagram", label: "知识图谱卡片" },
+  { id: "quiz_recap", label: "互动问答与口诀" },
+  { id: "spec_callout", label: "卖点参数飞入" },
+  { id: "price_cta", label: "价格对比 CTA" },
+  { id: "cinematic_title", label: "宽银幕章节卡" },
+  { id: "animatic_card", label: "分镜预演卡片" },
 ];
 
 const MODEL_RATES_CNY: Record<string, { draft: number; hd720: number; hd1080: number }> = {
@@ -36,6 +46,24 @@ const MODEL_RATES_CNY: Record<string, { draft: number; hd720: number; hd1080: nu
   "seedance-flash": { draft: 0.015, hd720: 0.036, hd1080: 0.055 },
   "wan-3.0": { draft: 0.022, hd720: 0.06, hd1080: 0.095 },
 };
+
+function computeSpeechPace(
+  dialogue: string,
+  durationSec: number
+): { rate: number; label: string; tone: "ok" | "warn" } | null {
+  const cleaned = dialogue.replace(/[\s，。！？、；：""''（）()【】\[\]—…,.!?;:·]/g, "");
+  if (!cleaned || durationSec <= 0) return null;
+  const cjkChars = (cleaned.match(/[\u4e00-\u9fff]/g) || []).length;
+  // Digits & English words count approximately as spoken syllables (e.g. "35" -> 3 chars, "AI" -> 2)
+  const rest = cleaned.replace(/[\u4e00-\u9fff]/g, " ");
+  const digitChars = (rest.match(/[0-9]/g) || []).length;
+  const wordTokens = (rest.match(/[A-Za-z]+/g) || []).length;
+  const effectiveChars = cjkChars + Math.round(digitChars * 1.4) + wordTokens * 2;
+  const rate = Math.round((effectiveChars / durationSec) * 10) / 10;
+  if (rate > 5.0) return { rate, label: "偏快", tone: "warn" };
+  if (rate < 2.2) return { rate, label: "偏慢", tone: "warn" };
+  return { rate, label: "舒适", tone: "ok" };
+}
 
 export function PromptInspector({
   project,
@@ -63,6 +91,7 @@ export function PromptInspector({
   const [rawPrompt, setRawPrompt] = useState("");
   const [motionTemplate, setMotionTemplate] = useState("formula_steps");
   const [motionJson, setMotionJson] = useState("{}");
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   useEffect(() => {
     if (!shot) return;
@@ -81,13 +110,18 @@ export function PromptInspector({
     setMotionJson(JSON.stringify(shot.motion_payload || {}, null, 2));
   }, [shot?.shot_id]);
 
+  const pace = useMemo(
+    () => computeSpeechPace(dialogue, shot?.duration || 0),
+    [dialogue, shot?.duration]
+  );
+
   if (!shot) {
     return (
       <aside class="col-right">
-        <div class="insp-title">🎯 五维提示词与台词精修台</div>
-        <div style={{ color: "var(--text-muted)", marginTop: "12px" }}>
-          点击故事板中的任意镜头，即可在此精修视觉锚点、动作演变、风格运镜与音画字联动字幕。
+        <div class="insp-header">
+          <div class="insp-heading">镜头精修</div>
         </div>
+        <div class="empty-note">在时间线中点选任意镜头以编辑参考锚点、画面动作、配音字幕与生成规格。</div>
       </aside>
     );
   }
@@ -123,7 +157,7 @@ export function PromptInspector({
       try {
         base.motion_payload = JSON.parse(motionJson);
       } catch {
-        // Keep previous payload if invalid JSON during typing
+        // Keep previous payload while typing invalid JSON
       }
     }
     return base;
@@ -131,12 +165,11 @@ export function PromptInspector({
 
   const trackStyles = STYLE_PRESETS[project.track] || STYLE_PRESETS.education;
 
-  // Real-time cost estimate vs budget cap & balance floor
   const rateSpec = MODEL_RATES_CNY[model] || MODEL_RATES_CNY["seedance-2.5"];
   const rateCny = draftMode ? rateSpec.draft : shot.resolution === "1080p" ? rateSpec.hd1080 : rateSpec.hd720;
   const effRate = currency === "USD" ? rateCny / 7.0 : rateCny;
   const nextCostNum = shot.kind === "motion_card" ? 0 : Math.round(effRate * (shot.duration || 5) * 100) / 100;
-  const estReroll = nextCostNum === 0 ? "免费 ¥0.00" : `${currencySymbol}${nextCostNum.toFixed(2)}`;
+  const estReroll = nextCostNum === 0 ? "免费" : `${currencySymbol}${nextCostNum.toFixed(2)}`;
 
   const budgetCap =
     project.budget_limit ||
@@ -153,262 +186,294 @@ export function PromptInspector({
     balanceFloor !== null &&
     quota.available_balance - nextCostNum < balanceFloor;
 
+  const shotCodeStr = `S${String(shot.index).padStart(2, "0")}`;
+
   return (
     <aside class="col-right">
-      <div class="insp-head">
-        <div class="insp-title">🎯 镜头 #{String(shot.index).padStart(2, "0")} 五维精修台</div>
-        <div class="view-toggle">
+      <div class="insp-header">
+        <div class="insp-heading">
+          <span class="mono" style={{ color: "var(--accent)" }}>
+            {shotCodeStr}
+          </span>
+          <span>镜头精修</span>
+        </div>
+        <div class="mode-switch">
           <button
-            class={`vt-item ${viewMode === "card" ? "active" : ""}`}
+            class={`mode-switch-btn ${viewMode === "card" ? "active" : ""}`}
             onClick={() => setViewMode("card")}
           >
-            卡片视图
+            参数
           </button>
           <button
-            class={`vt-item ${viewMode === "source" ? "active" : ""}`}
+            class={`mode-switch-btn ${viewMode === "source" ? "active" : ""}`}
             onClick={() => setViewMode("source")}
           >
-            Prompt源码
+            源码
           </button>
         </div>
       </div>
 
-      {viewMode === "source" ? (
-        <div class="dim-block" style={{ flex: 1 }}>
-          <div class="dim-label">
-            <span>完整 Prompt 源码视图（专业导演直编）</span>
-            <button
-              class="link-btn"
-              onClick={() => setRawPrompt(shot.compiled_prompt || "")}
-            >
-              恢复五维自动编译
-            </button>
-          </div>
-          <textarea
-            class="prompt-textarea"
-            rows={13}
-            value={rawPrompt}
-            onInput={(e) => setRawPrompt((e.currentTarget as HTMLTextAreaElement).value)}
-          />
-          <div class="dim-sub">
-            提示：在源码视图修改后保存将作为本镜自定义 Prompt 生效；切回卡片视图保存则恢复五维结构化合成。
-          </div>
-        </div>
-      ) : (
-        <>
-          {/* Dimension 1: Anchors */}
-          <div class="dim-block">
-            <div class="dim-label">
-              <span>1. 锁定参考资产（防变脸 / 锁商品 / 锁音色）</span>
-              <span class="dim-sub">{shot.mode}</span>
-            </div>
-            <div class="anchor-chips">
-              {project.anchors.length === 0 ? (
-                <span class="dim-sub">暂未绑定锚点，可在左栏拖入商品图/角色定妆图</span>
-              ) : (
-                project.anchors.map((anc) => {
-                  const isBound = anchorIds.includes(anc.anchor_id);
-                  const isVoice = anc.asset_type === "audio";
-                  return (
-                    <button
-                      key={anc.anchor_id}
-                      class={`anchor-chip ${isVoice ? "voice" : ""} ${isBound ? "bound" : ""}`}
-                      onClick={() => toggleAnchor(anc.anchor_id)}
-                    >
-                      {isVoice ? "🎙️" : "🖼️"} {anc.name} {isBound ? "✓" : "＋"}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
-
-          {shot.kind === "motion_card" ? (
-            <div class="dim-block">
-              <div class="dim-label">
-                <span>2. 纯代码 60fps 动效模板配置</span>
-                <span class="dim-sub" style={{ color: "var(--accent-green)" }}>¥0 零误差</span>
-              </div>
-              <select
-                class="select-input"
-                value={motionTemplate}
-                onChange={(e) => setMotionTemplate((e.currentTarget as HTMLSelectElement).value)}
-              >
-                {MOTION_TEMPLATES.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.label} ({t.id})
-                  </option>
-                ))}
-              </select>
-              <textarea
-                class="prompt-textarea"
-                rows={5}
-                value={motionJson}
-                onInput={(e) => setMotionJson((e.currentTarget as HTMLTextAreaElement).value)}
-              />
-            </div>
-          ) : (
-            <>
-              {/* Dimension 2: Action evolution */}
-              <div class="dim-block">
-                <div class="dim-label">
-                  <span>2. 画面动作演变（具体物理细节）</span>
-                  <span class="dim-sub">大白话直填</span>
-                </div>
-                <textarea
-                  class="prompt-textarea"
-                  rows={3}
-                  value={actionPrompt}
-                  onInput={(e) => setActionPrompt((e.currentTarget as HTMLTextAreaElement).value)}
-                  placeholder="描述主体如何动作、表情变化与环境互动..."
-                />
-              </div>
-
-              {/* Dimension 3: Style & Camera */}
-              <div class="dim-block">
-                <div class="dim-label">
-                  <span>3. 视觉风格与景别运镜</span>
-                  <span class="dim-sub">胶囊一键切换</span>
-                </div>
-                <div class="style-pills">
-                  {trackStyles.map((tag) => (
-                    <button
-                      key={tag}
-                      class={`style-pill ${styleTags.includes(tag) ? "on" : ""}`}
-                      onClick={() => toggleStyle(tag)}
-                    >
-                      {tag}
-                    </button>
-                  ))}
-                </div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
-                  <input
-                    class="text-input"
-                    value={camera}
-                    onInput={(e) => setCamera((e.currentTarget as HTMLInputElement).value)}
-                    placeholder="景别运镜（如 中景缓推）"
-                  />
-                  <input
-                    class="text-input"
-                    value={lighting}
-                    onInput={(e) => setLighting((e.currentTarget as HTMLInputElement).value)}
-                    placeholder="光影氛围（如 清晨柔光）"
-                  />
-                </div>
-              </div>
-            </>
-          )}
-
-          {/* Dimension 4: Synced Dialogue & Subtitles */}
-          <div class="dim-block hl-script">
-            <div class="dim-label">
-              <span style={{ color: "var(--accent-gold)" }}>4. 口播台词与精准字幕</span>
-              <span style={{ color: "var(--accent-green)", fontSize: "10px", whiteSpace: "nowrap" }}>✓ 音画字三端同步</span>
+      <div class="insp-scroll">
+        {viewMode === "source" ? (
+          <div class="insp-section" style={{ flex: 1 }}>
+            <div class="field-head">
+              <span class="field-label">Prompt 源码</span>
+              <button class="btn-link" onClick={() => setRawPrompt(shot.compiled_prompt || "")}>
+                恢复自动合成
+              </button>
             </div>
             <textarea
-              class="prompt-textarea"
-              rows={2}
-              value={dialogue}
-              onInput={(e) => setDialogue((e.currentTarget as HTMLTextAreaElement).value)}
-              placeholder="修改此处自动联动更新模型配音台词、Colab克隆脚本与最终ASS/SRT/VTT字幕"
+              class="studio-textarea mono"
+              rows={14}
+              value={rawPrompt}
+              onInput={(e) => setRawPrompt((e.currentTarget as HTMLTextAreaElement).value)}
             />
+            <span class="field-meta">保存源码后将覆盖结构化参数；切回「参数」保存则恢复自动合成。</span>
           </div>
+        ) : (
+          <>
+            {/* 1. Reference Anchors */}
+            <div class="insp-section">
+              <div class="field-head">
+                <span class="field-label">参考锚点</span>
+                <span class="field-meta mono">{shot.mode}</span>
+              </div>
+              <div class="chip-list">
+                {project.anchors.length === 0 ? (
+                  <span class="field-meta">尚未添加素材，可在左栏拖入图片或录音</span>
+                ) : (
+                  project.anchors.map((anc) => {
+                    const isBound = anchorIds.includes(anc.anchor_id);
+                    const isVoice = anc.asset_type === "audio";
+                    return (
+                      <button
+                        key={anc.anchor_id}
+                        class={`anchor-toggle ${isBound ? "bound" : ""}`}
+                        onClick={() => toggleAnchor(anc.anchor_id)}
+                        title={anc.name}
+                      >
+                        <span class={`dot ${isBound ? "ok" : ""}`} />
+                        {isVoice ? <IconMic size={11} /> : <IconImage size={11} />}
+                        <span class="anchor-toggle-name">{anc.name}</span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
 
-          {/* Dimension 5: Model & Anti-Garble Guardrails */}
-          {shot.kind === "ai_video" && (
-            <div class="dim-block">
-              <div class="dim-label">
-                <span>5. 模型档位与防废片护栏锁</span>
-                <span class="dim-sub">{model}</span>
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: "6px", alignItems: "center" }}>
+            {shot.kind === "motion_card" ? (
+              <div class="insp-section">
+                <div class="field-head">
+                  <span class="field-label">动效模板</span>
+                  <span class="field-meta mono">60fps · 免费</span>
+                </div>
                 <select
-                  class="select-input"
-                  value={model}
-                  onChange={(e) => setModel((e.currentTarget as HTMLSelectElement).value)}
+                  class="studio-select"
+                  value={motionTemplate}
+                  onChange={(e) => setMotionTemplate((e.currentTarget as HTMLSelectElement).value)}
                 >
-                  <option value="seedance-2.5">seedance-2.5 (推荐·支持480p样片直升)</option>
-                  <option value="seedance-2.0">seedance-2.0 (高性价比有声)</option>
-                  <option value="seedance-flash">seedance-flash (极速草稿)</option>
-                  <option value="wan-3.0">wan-3.0 (动作表现强)</option>
+                  {MOTION_TEMPLATES.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
                 </select>
-                <label style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: "11px" }}>
-                  <input
-                    type="checkbox"
-                    checked={draftMode}
-                    onChange={(e) => setDraftMode((e.currentTarget as HTMLInputElement).checked)}
-                  />
-                  480p样片
-                </label>
-              </div>
-              <label class="lock-row">
-                <span>🚫 禁止画面原生乱码字 / 水印</span>
-                <input
-                  type="checkbox"
-                  checked={noTextLock}
-                  onChange={(e) => setNoTextLock((e.currentTarget as HTMLInputElement).checked)}
+                <textarea
+                  class="studio-textarea mono"
+                  rows={6}
+                  value={motionJson}
+                  onInput={(e) => setMotionJson((e.currentTarget as HTMLTextAreaElement).value)}
                 />
-              </label>
-              <input
-                class="text-input"
-                value={sfxPrompt}
-                onInput={(e) => setSfxPrompt((e.currentTarget as HTMLInputElement).value)}
-                placeholder="环境音效与配乐（如：清脆口哨声+欢快草地轻音乐）"
+              </div>
+            ) : (
+              <>
+                {/* 2. Scene Action */}
+                <div class="insp-section">
+                  <div class="field-head">
+                    <span class="field-label">画面动作</span>
+                    <span class="field-meta mono">{Math.round(shot.duration)}s</span>
+                  </div>
+                  <textarea
+                    class="studio-textarea"
+                    rows={3}
+                    value={actionPrompt}
+                    onInput={(e) => setActionPrompt((e.currentTarget as HTMLTextAreaElement).value)}
+                    placeholder="描述主体动作起止与物理细节..."
+                  />
+                </div>
+
+                {/* 3. Style & Camera */}
+                <div class="insp-section">
+                  <div class="field-head">
+                    <span class="field-label">风格与运镜</span>
+                  </div>
+                  <div class="chip-list">
+                    {trackStyles.map((tag) => (
+                      <button
+                        key={tag}
+                        class={`tag-btn ${styleTags.includes(tag) ? "on" : ""}`}
+                        onClick={() => toggleStyle(tag)}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+                  <div class="two-col-grid">
+                    <input
+                      class="studio-input"
+                      value={camera}
+                      onInput={(e) => setCamera((e.currentTarget as HTMLInputElement).value)}
+                      placeholder="景别运镜"
+                    />
+                    <input
+                      class="studio-input"
+                      value={lighting}
+                      onInput={(e) => setLighting((e.currentTarget as HTMLInputElement).value)}
+                      placeholder="光影氛围"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* 4. Voiceover & Synced Subtitles with Live Speech Pace Indicator */}
+            <div class="insp-section">
+              <div class="field-head">
+                <span class="field-label">配音与字幕</span>
+                {pace && (
+                  <span class="field-meta mono" title="理想中文口播语速为 3.8–4.5 字/秒">
+                    <span class={`dot ${pace.tone}`} />
+                    <span>
+                      {pace.rate.toFixed(1)} 字/秒 · {pace.label}
+                    </span>
+                  </span>
+                )}
+              </div>
+              <textarea
+                class="studio-textarea"
+                rows={2}
+                value={dialogue}
+                onInput={(e) => setDialogue((e.currentTarget as HTMLTextAreaElement).value)}
+                placeholder="输入台词，自动同步配音与外挂字幕..."
               />
             </div>
-          )}
-        </>
-      )}
 
-      {/* Real-Time Cost Forecast & Budget Guardrail Bar */}
-      <div class={`cost-forecast-bar ${exceedsBudget || exceedsFloor ? "danger" : ""}`}>
-        <div class="cost-forecast-row">
-          <span>本次操作预计</span>
-          <strong class="tabular-num">{estReroll}</strong>
-        </div>
-        <div class="cost-forecast-sub tabular-num">
-          <span>
-            累计预计 {currencySymbol}{projectedSpent.toFixed(2)} / 上限 {currencySymbol}{budgetCap.toFixed(0)}
-          </span>
-          {balanceFloor !== null && (
-            <span>保底水位 {currencySymbol}{balanceFloor.toFixed(0)}</span>
-          )}
-        </div>
-        {exceedsBudget && (
-          <div class="cost-warn-msg">
-            ⚠ 超出工程预算上限！建议勾选「480p样片」或在顶部调高预算上限。
-          </div>
-        )}
-        {exceedsFloor && (
-          <div class="cost-warn-msg">
-            ⚠ 本次扣除后将低于账户保底水位，提交将被护栏自动拦截。
-          </div>
+            {/* 5. Generation Spec + Collapsible Advanced */}
+            {shot.kind === "ai_video" && (
+              <div class="insp-section">
+                <div class="field-head">
+                  <span class="field-label">生成规格</span>
+                  <span class="field-meta mono">{draftMode ? "480p" : shot.resolution}</span>
+                </div>
+
+                <div class="spec-row">
+                  <select
+                    class="studio-select"
+                    value={model}
+                    onChange={(e) => setModel((e.currentTarget as HTMLSelectElement).value)}
+                  >
+                    <option value="seedance-2.5">seedance-2.5</option>
+                    <option value="seedance-2.0">seedance-2.0</option>
+                    <option value="seedance-flash">seedance-flash</option>
+                    <option value="wan-3.0">wan-3.0</option>
+                  </select>
+
+                  <label class="toggle-label" onClick={(e) => { e.preventDefault(); setDraftMode((v) => !v); }}>
+                    <span class={`toggle-switch ${draftMode ? "on" : ""}`} role="switch" aria-checked={draftMode} />
+                    <span>480p 样片</span>
+                  </label>
+                </div>
+
+                <button
+                  class="disclosure-btn"
+                  onClick={() => setShowAdvanced((v) => !v)}
+                  aria-expanded={showAdvanced}
+                >
+                  <span>高级与防错</span>
+                  {showAdvanced ? <IconChevronUp size={13} /> : <IconChevronDown size={13} />}
+                </button>
+
+                {showAdvanced && (
+                  <div class="advanced-body">
+                    <label
+                      class="check-row"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        setNoTextLock((v) => !v);
+                      }}
+                    >
+                      <span>禁止画面生成内嵌文字与水印</span>
+                      <span
+                        class={`toggle-switch ${noTextLock ? "on" : ""}`}
+                        role="switch"
+                        aria-checked={noTextLock}
+                      />
+                    </label>
+                    <input
+                      class="studio-input"
+                      value={sfxPrompt}
+                      onInput={(e) => setSfxPrompt((e.currentTarget as HTMLInputElement).value)}
+                      placeholder="环境音效与配乐描述"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </>
         )}
       </div>
 
+      {/* Pinned Footer: Cost Readout + Actions */}
       <div class="insp-footer">
+        <div class="cost-line mono">
+          <span>
+            预计 <strong>{estReroll}</strong>
+          </span>
+          <span style={{ color: exceedsBudget || exceedsFloor ? "var(--dot-err)" : "var(--text-tertiary)" }}>
+            累计 {currencySymbol}
+            {projectedSpent.toFixed(2)} / {currencySymbol}
+            {budgetCap.toFixed(0)}
+          </span>
+        </div>
+
+        {(exceedsBudget || exceedsFloor) && (
+          <div class="cost-warn">
+            <IconAlert size={12} />
+            <span>{exceedsBudget ? "超出工程预算上限" : "扣除后将低于账户保底水位"}</span>
+          </div>
+        )}
+
+        <div class="insp-actions-top">
+          <button
+            class="btn-subtle"
+            disabled={busyAction !== null}
+            onClick={() => onSaveShot(shot.shot_id, collectUpdates())}
+          >
+            <IconCheck size={13} />
+            <span>保存</span>
+          </button>
+          <button
+            class="btn-subtle"
+            onClick={() => onAttachToChat(shot, collectUpdates())}
+            title="将本镜改动打包为结构化修改单发给 AI"
+          >
+            <IconSend size={12} />
+            <span>发指令给 AI</span>
+          </button>
+        </div>
+
         <button
-          class="btn-save-5d"
-          disabled={busyAction !== null}
-          onClick={() => onSaveShot(shot.shot_id, collectUpdates())}
-        >
-          💾 保存五维参数与联动字幕
-        </button>
-        <button
-          class="btn-ai-chat"
-          onClick={() => onAttachToChat(shot, collectUpdates())}
-          title="将本镜完整上下文挂载到对话输入框，让 AI 精准局部改镜"
-        >
-          💬 挂载到对话让AI改镜
-        </button>
-        <button
-          class="btn-reroll"
+          class="btn-neutral-cta"
           disabled={busyAction !== null}
           onClick={() => onRerollShot(shot.shot_id, collectUpdates(), draftMode)}
         >
-          {busyAction === `reroll:${shot.shot_id}`
-            ? "⏳ 渲染中..."
-            : `🔄 ${shot.kind === "motion_card" ? "重绘动效" : "重拍新Take"} (${estReroll})`}
+          <IconRotateCcw size={13} />
+          <span>
+            {busyAction === `reroll:${shot.shot_id}`
+              ? "渲染中..."
+              : `${shot.kind === "motion_card" ? "重绘动效" : "重拍新 Take"} · ${estReroll}`}
+          </span>
         </button>
       </div>
     </aside>

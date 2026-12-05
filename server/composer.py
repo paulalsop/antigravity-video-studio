@@ -971,35 +971,69 @@ def compose_project_video(
                     ]
                 )
             elif enable_loudnorm:
-                _run_ffmpeg(
-                    [
-                        "-i",
-                        str(merged_raw),
-                        "-i",
-                        str(meta_file),
-                        "-map",
-                        "0:v:0",
-                        "-map",
-                        "0:a:0",
-                        "-map_metadata",
-                        "1",
-                        "-c:v",
-                        "copy",
-                        "-af",
-                        loud_str,
-                        "-c:a",
-                        "aac",
-                        "-ar",
-                        "48000",
-                        "-ac",
-                        "2",
-                        "-b:a",
-                        "192k",
-                        "-movflags",
-                        "+faststart",
-                        str(tmp_clean),
-                    ]
-                )
+                try:
+                    _run_ffmpeg(
+                        [
+                            "-i",
+                            str(merged_raw),
+                            "-i",
+                            str(meta_file),
+                            "-map",
+                            "0:v:0",
+                            "-map",
+                            "0:a:0",
+                            "-map_metadata",
+                            "1",
+                            "-c:v",
+                            "copy",
+                            "-af",
+                            loud_str,
+                            "-c:a",
+                            "aac",
+                            "-ar",
+                            "48000",
+                            "-ac",
+                            "2",
+                            "-b:a",
+                            "192k",
+                            "-movflags",
+                            "+faststart",
+                            str(tmp_clean),
+                        ]
+                    )
+                except RuntimeError as exc:
+                    # Pure digital silence (e.g. motion-card-only project without BGM) can trigger
+                    # NaN/+-Inf inside FFmpeg single-pass loudnorm; fall back cleanly to AAC copy.
+                    if "NaN" not in str(exc) and "Inf" not in str(exc):
+                        raise
+                    logger.warning("loudnorm skipped on pure-silence track; falling back to direct AAC copy.")
+                    _run_ffmpeg(
+                        [
+                            "-i",
+                            str(merged_raw),
+                            "-i",
+                            str(meta_file),
+                            "-map",
+                            "0:v:0",
+                            "-map",
+                            "0:a:0",
+                            "-map_metadata",
+                            "1",
+                            "-c:v",
+                            "copy",
+                            "-c:a",
+                            "aac",
+                            "-ar",
+                            "48000",
+                            "-ac",
+                            "2",
+                            "-b:a",
+                            "192k",
+                            "-movflags",
+                            "+faststart",
+                            str(tmp_clean),
+                        ]
+                    )
             else:
                 _run_ffmpeg(
                     [

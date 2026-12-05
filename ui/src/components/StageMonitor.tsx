@@ -1,5 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { SafeZoneMode, Shot, ShotTake, VideoProject } from "../types";
+import {
+  IconCamera,
+  IconDownload,
+  IconFilm,
+  IconPause,
+  IconPlay,
+  IconPlaylist,
+  IconRefresh,
+  IconSafeZone,
+  IconStar,
+  IconStop,
+  IconSubtitles,
+  IconUpgrade,
+  IconVolume,
+  IconVolumeMute,
+} from "./Icons";
 
 interface StageMonitorProps {
   project: VideoProject;
@@ -8,6 +24,8 @@ interface StageMonitorProps {
   mediaBaseUrl: string;
   busyAction: string | null;
   onSelectShot: (shotId: string) => void;
+  onSelectTake: (shotId: string, takeNumber: number) => void;
+  onToggleTakeStar: (shotId: string, takeNumber: number) => Promise<void>;
   onUpgradeDraft: (shotId: string) => void;
   onSaveCopy: (localPath: string, filename: string) => void;
   onExtractCover: (shotId: string, timestamp: number) => Promise<void>;
@@ -32,10 +50,14 @@ function formatTime(sec: number): string {
   return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
 }
 
-function defaultSafeZoneFor(aspect: string): SafeZoneMode {
+function preferredSafeZoneFor(aspect: string): SafeZoneMode {
   if (aspect === "9:16") return "douyin_9x16";
   if (aspect === "21:9") return "cinema_21x9";
   return "subtitle_16x9";
+}
+
+function shotCode(shot: Shot): string {
+  return `S${String(shot.index).padStart(2, "0")}`;
 }
 
 export function StageMonitor({
@@ -44,6 +66,8 @@ export function StageMonitor({
   currencySymbol,
   busyAction,
   onSelectShot,
+  onSelectTake,
+  onToggleTakeStar,
   onUpgradeDraft,
   onSaveCopy,
   onExtractCover,
@@ -52,21 +76,17 @@ export function StageMonitor({
   onPreviewAnimatic,
 }: StageMonitorProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [safeZone, setSafeZone] = useState<SafeZoneMode>(() => defaultSafeZoneFor(project.aspect_ratio));
+  // Safe-zone overlay OFF by default for a clean pure cinema frame; press G or toggle to reveal
+  const [safeZone, setSafeZone] = useState<SafeZoneMode>("off");
   const [showSubtitle, setShowSubtitle] = useState(true);
   const [playlistMode, setPlaylistMode] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState<1 | 1.5 | 2>(1);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
 
-  useEffect(() => {
-    setSafeZone(defaultSafeZoneFor(project.aspect_ratio));
-  }, [project.aspect_ratio]);
-
-  const allShots = useMemo(
-    () => project.chapters.flatMap((ch) => ch.shots),
-    [project.chapters]
-  );
+  const allShots = useMemo(() => project.chapters.flatMap((ch) => ch.shots), [project.chapters]);
 
   const activeTake = getActiveTake(selectedShot);
   const videoUrl = activeTake?.media_url || null;
@@ -90,6 +110,13 @@ export function StageMonitor({
     }
   }, [selectedShot?.shot_id, videoUrl]);
 
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.muted = isMuted;
+      videoRef.current.playbackRate = playbackRate;
+    }
+  }, [isMuted, playbackRate, videoUrl]);
+
   const togglePlay = () => {
     const el = videoRef.current;
     if (!el || !videoUrl) return;
@@ -102,7 +129,15 @@ export function StageMonitor({
     }
   };
 
-  // Keyboard shortcuts: Space (Play/Pause), Left/Right (Prev/Next Shot), G (Cycle Safe Zone)
+  const toggleSafeZone = () => {
+    setSafeZone((cur) => (cur === "off" ? preferredSafeZoneFor(project.aspect_ratio) : "off"));
+  };
+
+  const cycleRate = () => {
+    setPlaybackRate((r) => (r === 1 ? 1.5 : r === 1.5 ? 2 : 1));
+  };
+
+  // Keyboard shortcuts: Space (Play/Pause), Left/Right (Prev/Next Shot), G (Toggle Safe Zone)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -130,13 +165,12 @@ export function StageMonitor({
           onSelectShot(allShots[nextIdx].shot_id);
         }
       } else if (e.key === "g" || e.key === "G") {
-        const order: SafeZoneMode[] = ["off", "douyin_9x16", "subtitle_16x9", "cinema_21x9"];
-        setSafeZone((cur) => order[(order.indexOf(cur) + 1) % order.length]);
+        setSafeZone((cur) => (cur === "off" ? preferredSafeZoneFor(project.aspect_ratio) : "off"));
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [allShots, selectedShot, videoUrl, onSelectShot]);
+  }, [allShots, selectedShot, videoUrl, onSelectShot, project.aspect_ratio]);
 
   const startSeamlessPlaylist = () => {
     const ready = allShots.filter((s) => Boolean(getActiveTake(s)?.media_url));
@@ -170,109 +204,150 @@ export function StageMonitor({
   const isFailedOrPaused = selectedShot?.status === "failed" || selectedShot?.status === "paused_budget";
 
   return (
-    <section class="stage-box">
-      <div class="stage-top">
-        <div class="stage-title">
-          <span class="stage-dot-label">
-            ● {selectedShot ? `镜头 #${String(selectedShot.index).padStart(2, "0")}` : "监视器"}
-          </span>
-          <span class="stage-shot-name">{selectedShot?.title || project.title}</span>
-          {activeTake && (
-            <span class="take-pill">
-              Take {activeTake.take_number}/{totalTakes} {activeTake.starred ? "★ 已锁定" : "· 当前选用"}
-            </span>
+    <section class="stage-pane">
+      {/* Quiet Monitor Control Bar */}
+      <div class="stage-header">
+        <div class="stage-header-left">
+          <span class="stage-shot-code mono">{selectedShot ? shotCode(selectedShot) : "MON"}</span>
+          <span style={{ color: "var(--text-tertiary)" }}>·</span>
+          <span class="stage-shot-title">{selectedShot?.title || project.title}</span>
+
+          {selectedShot && activeTake && (
+            <div class="take-inline-wrap">
+              <select
+                class="take-select mono"
+                value={String(activeTake.take_number)}
+                onChange={(e) =>
+                  onSelectTake(selectedShot.shot_id, parseInt((e.currentTarget as HTMLSelectElement).value, 10))
+                }
+                title="切换当前镜头版本 (Take)"
+              >
+                {selectedShot.takes.map((tk) => (
+                  <option key={tk.take_number} value={String(tk.take_number)}>
+                    Take {tk.take_number}/{totalTakes}
+                  </option>
+                ))}
+              </select>
+              <button
+                class="btn-icon-only"
+                style={{
+                  width: "22px",
+                  height: "22px",
+                  color: activeTake.starred ? "var(--accent)" : "var(--text-tertiary)",
+                }}
+                onClick={() => onToggleTakeStar(selectedShot.shot_id, activeTake.take_number)}
+                title={activeTake.starred ? "取消星标锁定" : "星标锁定当前 Take"}
+              >
+                <IconStar size={12} filled={Boolean(activeTake.starred)} />
+              </button>
+            </div>
           )}
-          {playlistMode && <span class="take-pill">▶ 全片连播中</span>}
         </div>
 
-        <div class="stage-actions">
-          <select
-            class="safezone-select"
-            value={safeZone}
-            onChange={(e) => setSafeZone((e.currentTarget as HTMLSelectElement).value as SafeZoneMode)}
-            title="切换多平台安全区辅助线 (快捷键 G)"
+        <div class="stage-header-right">
+          <button
+            class={`btn-ghost ${safeZone !== "off" ? "active" : ""}`}
+            onClick={toggleSafeZone}
+            title="安全框参考线 (快捷键 G)"
           >
-            <option value="off">安全线：关闭</option>
-            <option value="douyin_9x16">安全线：抖音 / Reels 9:16</option>
-            <option value="subtitle_16x9">安全线：16:9 字幕安全框</option>
-            <option value="cinema_21x9">安全线：21:9 电影遮罩</option>
-          </select>
+            <IconSafeZone size={13} />
+            <span>安全框</span>
+          </button>
+
+          {safeZone !== "off" && (
+            <select
+              class="safezone-inline-select"
+              value={safeZone}
+              onChange={(e) => setSafeZone((e.currentTarget as HTMLSelectElement).value as SafeZoneMode)}
+              aria-label="选择安全框规格"
+            >
+              <option value="subtitle_16x9">16:9 字幕</option>
+              <option value="douyin_9x16">9:16 抖音</option>
+              <option value="cinema_21x9">21:9 电影</option>
+            </select>
+          )}
 
           {selectedShot && (activeTake?.local_video_path || posterUrl) && (
             <button
-              class="btn-ghost-sm"
+              class="btn-ghost"
               disabled={busyAction !== null}
               onClick={() => onExtractCover(selectedShot.shot_id, currentTime)}
-              title="将当前监视器画面抽取为高清 cover.jpg 封面"
+              title="将当前监视器画面抽取为 cover.jpg"
             >
-              {busyAction === `cover:${selectedShot.shot_id}` ? "⏳ 抽帧中..." : "📸 抽高清封面"}
+              <IconCamera size={13} />
+              <span>{busyAction === `cover:${selectedShot.shot_id}` ? "抽帧中" : "抽封面"}</span>
             </button>
           )}
 
           {activeTake?.local_video_path && (
             <button
-              class="btn-ghost-sm"
+              class="btn-icon-only"
               onClick={() =>
                 onSaveCopy(
                   activeTake.local_video_path!,
                   `${project.slug}_${selectedShot?.shot_id}_take${activeTake.take_number}.mp4`
                 )
               }
+              title="保存当前镜头副本至桌面"
             >
-              ⬇ 存本镜
+              <IconDownload size={13} />
             </button>
           )}
 
           {selectedShot && isDraftTake && (
             <button
-              class="btn-upgrade"
+              class="btn-subtle"
               disabled={busyAction !== null}
               onClick={() => onUpgradeDraft(selectedShot.shot_id)}
+              title="保留原种子无损升级为 1080p 成片"
             >
-              {busyAction === `upgrade:${selectedShot.shot_id}`
-                ? "⏳ 直升 1080p..."
-                : "✨ 480p样片 → 直升1080p"}
+              <IconUpgrade size={13} />
+              <span>{busyAction === `upgrade:${selectedShot.shot_id}` ? "升级中" : "直升 1080p"}</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Inline error / paused banner with instant retry */}
+      {/* Inline Failed / Paused Alert */}
       {selectedShot && isFailedOrPaused && (
-        <div class={`stage-alert ${selectedShot.status === "failed" ? "error" : "warn"}`}>
-          <span class="stage-alert-text">
-            {selectedShot.status === "failed" ? "✕ 本镜生成失败：" : "⚠ 预算护栏暂停："}
-            {selectedShot.error || "请检查参数或余额后重试"}
-          </span>
+        <div class="stage-alert">
+          <div class="stage-alert-left">
+            <span class={`dot ${selectedShot.status === "failed" ? "err" : "warn"}`} />
+            <strong>{selectedShot.status === "failed" ? "生成失败" : "预算暂停"}</strong>
+            <span class="stage-alert-msg">{selectedShot.error || "请检查参数或余额后重试"}</span>
+          </div>
           <button
-            class="btn-retry-sm"
+            class="btn-subtle"
             disabled={busyAction !== null}
             onClick={() => onRetryShot(selectedShot.shot_id)}
           >
-            ↻ 一键重试本镜
+            <IconRefresh size={12} />
+            <span>重试</span>
           </button>
         </div>
       )}
 
+      {/* Pure Dark Cinema Viewport */}
       <div class="video-viewport">
         <div class={`video-frame ${arClass}`}>
           {isGenerating ? (
-            <div class="stage-skeleton">
-              <div class="skeleton-shimmer" />
-              <div class="skeleton-content">
-                <div class="skeleton-badge">
-                  {selectedShot?.status === "submitting" ? "正在提交至视频网关..." : `云端渲染中 ${selectedShot?.progress || 25}%`}
-                </div>
-                <div class="skeleton-bar-track">
-                  <div class="skeleton-bar-fill" style={{ width: `${Math.max(12, selectedShot?.progress || 20)}%` }} />
-                </div>
-                <div class="skeleton-sub">
-                  Idempotency-Key 幂等防重复扣费已启用 · 完成后自动双落盘
-                </div>
-                <button class="btn-ghost-sm" onClick={onCancelRun}>
-                  ⏹ 取消当前任务并释放冻结额度
-                </button>
+            <div class="stage-placeholder">
+              <div class="stage-placeholder-title mono">
+                {selectedShot?.status === "submitting"
+                  ? "正在提交生成任务..."
+                  : `渲染中 ${selectedShot?.progress || 25}%`}
               </div>
+              <div class="render-progress-track">
+                <div
+                  class="render-progress-fill"
+                  style={{ width: `${Math.max(12, selectedShot?.progress || 20)}%` }}
+                />
+              </div>
+              <div class="stage-placeholder-desc">完成后将自动落盘并更新当前镜头版本。</div>
+              <button class="btn-subtle" onClick={onCancelRun}>
+                <IconStop size={11} />
+                <span>取消任务</span>
+              </button>
             </div>
           ) : videoUrl ? (
             <video
@@ -290,113 +365,144 @@ export function StageMonitor({
               onEnded={handleVideoEnded}
             />
           ) : posterUrl ? (
-            <img src={posterUrl} alt={selectedShot?.title || "Shot preview frame"} class="stage-poster-img" />
+            <img src={posterUrl} alt={selectedShot?.title || "Shot preview"} class="stage-poster-img" />
           ) : (
-            <div class="stage-empty-placeholder">
-              <div class="stage-empty-title">
-                {selectedShot ? selectedShot.title : "等待分镜生成"}
-              </div>
-              <div class="stage-empty-desc">
+            <div class="stage-placeholder">
+              <div class="stage-placeholder-title">{selectedShot ? selectedShot.title : "等待生成"}</div>
+              <div class="stage-placeholder-desc">
                 {selectedShot?.kind === "motion_card"
-                  ? "纯代码 60fps 矢量动效镜头（¥0.00 免费、零错别字），点击右侧「重绘动效」即可秒级渲染。"
-                  : "建议先点击顶部「$0 预演」秒出全片节奏粗剪，满意后再在右侧试拍 480p 样片。"}
+                  ? "纯代码 60fps 动效镜头（免费），可在右侧重绘或直接合成预演。"
+                  : "可先生成 $0 预演片确认整体节奏，或在右侧试拍 480p 样片。"}
               </div>
               <button
-                class="btn-ghost-sm active"
+                class="btn-subtle"
                 disabled={busyAction !== null}
                 onClick={onPreviewAnimatic}
               >
-                {busyAction === "animatic" ? "⏳ 合成预演片中..." : "🎬 生成 $0 Animatic 预演片"}
+                <IconFilm size={13} />
+                <span>{busyAction === "animatic" ? "合成预演中..." : "生成 $0 预演"}</span>
               </button>
             </div>
           )}
 
-          {/* Multi-Platform Safe-Zone Overlays */}
+          {/* Hairline Safe-Zone Overlays (OFF by default) */}
           {safeZone === "douyin_9x16" && (
             <>
-              <div class="safe-guide-douyin-top">顶部状态栏 / 关注 Tab 避让区 (12%)</div>
-              <div class="safe-guide-douyin-bottom">抖音 / Reels 底部文案与小黄车避让区 (22%)</div>
-              <div class="safe-guide-douyin-right">
-                <span>点赞/评论区</span>
-              </div>
+              <div class="safe-guide-douyin-top">顶部状态避让 12%</div>
+              <div class="safe-guide-douyin-bottom">底部文案与挂载避让 22%</div>
+              <div class="safe-guide-douyin-right">互动区 14%</div>
             </>
           )}
           {safeZone === "subtitle_16x9" && (
             <div class="safe-guide-box">
-              <span class="safe-guide-tag">16:9 画面与字幕安全框 (90%)</span>
+              <span class="safe-guide-tag mono">16:9 SAFE 90%</span>
             </div>
           )}
           {safeZone === "cinema_21x9" && (
             <>
-              <div class="safe-guide-cinema-top">2.39:1 电影遮幅参考线</div>
+              <div class="safe-guide-cinema-top mono">2.39:1 LETTERBOX</div>
               <div class="safe-guide-cinema-bot" />
             </>
           )}
 
-          {/* Floating Metadata Chips */}
+          {/* Minimal Corner Technical Readout */}
           {selectedShot && (
-            <div class="badge-overlay-tl">
-              <span class="glass-chip">
+            <div class="viewport-hud-tl mono">
+              <span class="hud-tag">
                 {selectedShot.kind === "motion_card"
-                  ? `纯代码动效 · ${selectedShot.motion_template || "formula_steps"}`
-                  : `${selectedShot.model} · ${selectedShot.mode}`}
+                  ? `code · ${selectedShot.motion_template || "motion"}`
+                  : `${selectedShot.model} · ${activeTake ? (isDraftTake ? "480p 样片" : activeTake.resolution || selectedShot.resolution) : selectedShot.resolution}`}
+                {activeTake
+                  ? selectedShot.kind === "motion_card"
+                    ? " · 免费"
+                    : ` · ${currencySymbol}${activeTake.charged_amount.toFixed(2)}`
+                  : ""}
               </span>
-              {activeTake && (
-                <span class={`glass-chip ${isDraftTake ? "draft" : ""}`}>
-                  {isDraftTake ? "480p 样片" : activeTake.resolution || selectedShot.resolution} ·{" "}
-                  {selectedShot.kind === "motion_card"
-                    ? "免费 ¥0.00"
-                    : `${currencySymbol}${activeTake.charged_amount.toFixed(2)}`}
-                </span>
-              )}
             </div>
           )}
 
-          {/* Live Soft Subtitle Overlay */}
+          {/* Soft Subtitle Overlay */}
           {showSubtitle && selectedShot?.dialogue && (
-            <div class={`subtitle-bar ${safeZone === "douyin_9x16" || project.aspect_ratio === "9:16" ? "vertical-safe" : ""}`}>
+            <div
+              class={`subtitle-bar ${
+                safeZone === "douyin_9x16" || project.aspect_ratio === "9:16" ? "vertical-safe" : ""
+              }`}
+            >
               {selectedShot.dialogue}
             </div>
           )}
         </div>
       </div>
 
-      <div class="player-controls">
-        <button class="play-circle" onClick={togglePlay} disabled={!videoUrl} title="播放/暂停 (Space)">
-          {isPlaying ? "❚❚" : "▶"}
+      {/* Minimalist Transport Bar */}
+      <div class="transport-bar">
+        <button
+          class="play-btn"
+          onClick={togglePlay}
+          disabled={!videoUrl}
+          title="播放 / 暂停 (Space)"
+          aria-label="播放或暂停"
+        >
+          {isPlaying ? <IconPause size={11} /> : <IconPlay size={11} />}
         </button>
-        <span class="time-code">
+
+        <span class="timecode mono">
           {formatTime(currentTime)} / {formatTime(duration || selectedShot?.duration || 0)}
         </span>
-        <input
-          type="range"
-          class="scrubber-input"
-          min={0}
-          max={Math.max(1, duration || selectedShot?.duration || 1)}
-          step={0.05}
-          value={currentTime}
-          disabled={!videoUrl}
-          onInput={(e) => {
-            const val = parseFloat((e.currentTarget as HTMLInputElement).value);
-            if (videoRef.current) videoRef.current.currentTime = val;
-            setCurrentTime(val);
-          }}
-        />
-        <button
-          class={`btn-ghost-sm ${playlistMode ? "active" : ""}`}
-          onClick={() => (playlistMode ? setPlaylistMode(false) : startSeamlessPlaylist())}
-        >
-          {playlistMode ? "⏹ 停止连播" : "▶ 全片连播"}
-        </button>
-        <button
-          class={`btn-ghost-sm ${showSubtitle ? "active" : ""}`}
-          onClick={() => setShowSubtitle((v) => !v)}
-        >
-          字幕预览：{showSubtitle ? "开" : "关"}
-        </button>
-        <span class="kbd-hint" title="键盘快捷键">
-          <kbd>Space</kbd> 播停 · <kbd>←</kbd><kbd>→</kbd> 切镜 · <kbd>G</kbd> 安全线
-        </span>
+
+        <div class="scrubber-wrap">
+          <input
+            type="range"
+            class="scrubber-input"
+            min={0}
+            max={Math.max(1, duration || selectedShot?.duration || 1)}
+            step={0.05}
+            value={currentTime}
+            disabled={!videoUrl}
+            onInput={(e) => {
+              const val = parseFloat((e.currentTarget as HTMLInputElement).value);
+              if (videoRef.current) videoRef.current.currentTime = val;
+              setCurrentTime(val);
+            }}
+            aria-label="播放进度"
+          />
+        </div>
+
+        <div class="transport-tools">
+          <button
+            class="transport-btn"
+            onClick={() => setIsMuted((m) => !m)}
+            title={isMuted ? "取消静音" : "静音"}
+          >
+            {isMuted ? <IconVolumeMute size={13} /> : <IconVolume size={13} />}
+          </button>
+
+          <button
+            class="transport-btn mono"
+            onClick={cycleRate}
+            title="切换倍速 (1x / 1.5x / 2x)"
+          >
+            {playbackRate}x
+          </button>
+
+          <button
+            class={`transport-btn ${playlistMode ? "active" : ""}`}
+            onClick={() => (playlistMode ? setPlaylistMode(false) : startSeamlessPlaylist())}
+            title="从头连续播放所有已就绪镜头"
+          >
+            {playlistMode ? <IconStop size={11} /> : <IconPlaylist size={13} />}
+            <span>连播</span>
+          </button>
+
+          <button
+            class={`transport-btn ${showSubtitle ? "active" : ""}`}
+            onClick={() => setShowSubtitle((v) => !v)}
+            title="预览软字幕（← / → 切换镜头）"
+          >
+            <IconSubtitles size={13} />
+            <span>字幕</span>
+          </button>
+        </div>
       </div>
     </section>
   );
