@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import mimetypes
+import os
 import threading
 import time
 from pathlib import Path
@@ -17,7 +18,8 @@ import httpx
 from PIL import Image, ImageFilter, ImageOps
 
 from auth_store import AuthStore
-from redaction import redact_text
+from errors import atomic_write_json, make_sibling_tmp_path
+from redaction import redact_obj, redact_text
 
 logger = logging.getLogger("avt.client")
 
@@ -35,12 +37,23 @@ SEEDANCE_MAX_SIDE = 6000
 
 
 class AiTokenError(RuntimeError):
-    """Structured error returned by aitoken.tools / cn.aitoken.tools API."""
+    """Structured error returned by aitoken.tools / cn.aitoken.tools API (always redacted)."""
 
     def __init__(self, message: str, *, status_code: int | None = None, payload: Any = None) -> None:
         super().__init__(redact_text(message))
         self.status_code = status_code
-        self.payload = payload
+        self.payload = redact_obj(payload) if payload is not None else None
+
+
+def _parse_retry_after(header_value: str | None, fallback: float) -> float:
+    """Safely parse Retry-After header (numeric seconds or fallback)."""
+    if not header_value:
+        return fallback
+    try:
+        val = float(header_value.strip())
+        return max(0.01, min(val, 30.0))
+    except ValueError:
+        return fallback
 
 
 def compute_file_sha256(path: Path) -> str:
@@ -101,7 +114,6 @@ def crop_image_for_aspect(
         src_ar = w / h
 
         if mode == "blur_pad":
-            # Choose canvas dimensions enclosing original image at exact target aspect ratio.
             if src_ar > target_ar:
                 canvas_w = w
                 canvas_h = int(round(w / target_ar))
@@ -115,7 +127,6 @@ def crop_image_for_aspect(
             bg.paste(img, (paste_x, paste_y))
             result = bg
         else:
-            # Smart center crop preserving maximum resolution.
             if abs(src_ar - target_ar) < 0.005:
                 result = img.copy()
             elif src_ar > target_ar:
@@ -139,7 +150,6 @@ def crop_image_for_aspect(
 
         final_w = max(min_side, int(round(cw * scale)))
         final_h = max(min_side, int(round(ch * scale)))
-        # Ensure even dimensions for video encoders.
         final_w = final_w if final_w % 2 == 0 else final_w + 1
         final_h = final_h if final_h % 2 == 0 else final_h + 1
         if (final_w, final_h) != (cw, ch):
@@ -149,12 +159,18 @@ def crop_image_for_aspect(
             ratio_slug = target_ratio.replace(":", "x")
             output_path = src.parent / f"{src.stem}_{ratio_slug}_{mode}.png"
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        result.save(output_path, format="PNG")
+        tmp_out = make_sibling_tmp_path(output_path, suffix=".png")
+        try:
+            result.save(tmp_out, format="PNG")
+            os.replace(tmp_out, output_path)
+        except BaseException:
+            tmp_out.unlink(missing_ok=True)
+            raise
         return output_path
 
 
 class AssetUploadCache:
-    """Persistent SHA256 -> asset_id cache to reuse uploaded anchors across shots & chapters."""
+    """Persistent atomic SHA256 -> asset_id cache to reuse uploaded anchors across shots & chapters."""
 
     def __init__(self, cache_path: Path) -> None:
         self.cache_path = Path(cache_path)
@@ -174,10 +190,7 @@ class AssetUploadCache:
         return {}
 
     def _save(self) -> None:
-        self.cache_path.write_text(
-            json.dumps(self._entries, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        atomic_write_json(self.cache_path, self._entries)
 
     @staticmethod
     def _key(station: str, sha256: str) -> str:
@@ -218,7 +231,6 @@ def prepare_video_request_payload(
     is_seedance = model.lower().startswith("seedance")
     norm_mode = (mode or "text_to_video").strip().lower()
 
-    # Validate reference_audio visual requirement.
     ref_images = [x for x in (reference_image_asset_ids or []) if x]
     ref_videos = [x for x in (reference_video_asset_ids or []) if x]
     has_visual = bool(first_frame_asset_id or ref_images or ref_videos)
@@ -228,12 +240,10 @@ def prepare_video_request_payload(
             "Please bind a character/product anchor image before passing reference_audio."
         )
 
-    # Seedance 2.5 first_frame / first_last_frame requires ratio="adaptive".
     effective_ratio = aspect_ratio
     if is_seedance and norm_mode in ("first_frame", "first_last_frame") and first_frame_asset_id:
         effective_ratio = "adaptive"
 
-    # Draft mode forces 480p low-cost preview; draft_task_id upgrades to 1080p.
     if draft_task_id:
         effective_resolution = "1080p" if resolution in ("480p", "", None) else resolution
         effective_draft = False
@@ -249,7 +259,7 @@ def prepare_video_request_payload(
         "prompt": prompt,
         "mode": norm_mode,
         "ratio": effective_ratio,
-        "duration": int(duration),
+        "duration": max(1, int(duration)),
         "resolution": effective_resolution,
         "generate_audio": bool(generate_audio),
     }
@@ -293,6 +303,7 @@ class AiTokenClient:
         self._transport = transport
         self.asset_cache = AssetUploadCache((cache_dir or auth_store.data_dir) / "asset_cache.json")
         self._models_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self._upload_locks: dict[str, asyncio.Lock] = {}
 
     def _get_station_and_headers(self, station: str | None = None) -> tuple[str, str, dict[str, str]]:
         sid = station or self.auth_store.get_active_station()
@@ -305,7 +316,7 @@ class AiTokenClient:
             )
         headers = {
             "Authorization": f"Bearer {api_key}",
-            "User-Agent": "antigravity-video-studio/0.1.0",
+            "User-Agent": "antigravity-video-studio/0.2.0",
         }
         return sid, spec.api_base, headers
 
@@ -342,8 +353,11 @@ class AiTokenClient:
                 try:
                     resp = await client.request(method, url, headers=headers, json=json_body)
                     if resp.status_code == 429 and attempt < max_retries - 1:
-                        retry_after = float(resp.headers.get("Retry-After") or (1.5 * (attempt + 1)))
-                        await asyncio.sleep(min(retry_after, 30.0))
+                        retry_after = _parse_retry_after(
+                            resp.headers.get("Retry-After"),
+                            fallback=1.5 * (attempt + 1),
+                        )
+                        await asyncio.sleep(retry_after)
                         continue
                     if resp.status_code >= 500 and attempt < max_retries - 1:
                         await asyncio.sleep(0.8 * (2**attempt))
@@ -352,14 +366,14 @@ class AiTokenClient:
                         try:
                             err_payload = resp.json()
                         except Exception:
-                            err_payload = {"detail": resp.text[:400]}
+                            err_payload = {"detail": redact_text(resp.text[:400])}
                         msg = (
                             err_payload.get("error", {}).get("message")
                             if isinstance(err_payload.get("error"), dict)
                             else err_payload.get("detail") or err_payload.get("message") or resp.text[:300]
                         )
                         raise AiTokenError(
-                            f"API 请求失败 ({resp.status_code}): {msg}",
+                            f"API 请求失败 ({resp.status_code}): {redact_text(str(msg))}",
                             status_code=resp.status_code,
                             payload=err_payload,
                         )
@@ -373,6 +387,31 @@ class AiTokenClient:
                         continue
                     raise AiTokenError(f"网络请求失败: {redact_text(str(exc))}") from exc
         raise AiTokenError(f"请求重试耗尽: {redact_text(str(last_exc))}")
+
+    async def test_connectivity(self, station: str | None = None) -> dict[str, Any]:
+        """Measure latency and verify API key validity + model catalog reachability."""
+        sid = station or self.auth_store.get_active_station()
+        spec = self.auth_store.get_station_spec(sid)
+        t0 = time.perf_counter()
+        quota = await self.get_quota(station=sid)
+        latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+        models_count = 0
+        try:
+            models = await self.list_models(station=sid, force_refresh=True)
+            models_count = len(models)
+        except Exception:
+            pass
+        return {
+            "ok": True,
+            "station": sid,
+            "station_label": spec.label,
+            "api_base": spec.api_base,
+            "latency_ms": latency_ms,
+            "currency": quota["currency"],
+            "available_balance": quota["available_balance"],
+            "frozen_amount": quota["frozen_amount"],
+            "models_count": models_count,
+        }
 
     async def get_quota(self, station: str | None = None) -> dict[str, Any]:
         sid = station or self.auth_store.get_active_station()
@@ -392,7 +431,6 @@ class AiTokenClient:
             "available_balance": round(available, 4),
             "frozen_amount": round(frozen, 4),
             "key_limit": float(key_limit) if key_limit is not None else None,
-            "raw": data,
         }
 
     async def list_models(self, station: str | None = None, *, force_refresh: bool = False) -> list[dict[str, Any]]:
@@ -416,97 +454,115 @@ class AiTokenClient:
         poll_interval: float = 0.5,
         max_wait: float = 120.0,
     ) -> dict[str, Any]:
-        """Upload local file via /v1/uploads -> presigned PUT -> complete -> /v1/assets with SHA256 cache."""
+        """Upload local file via /v1/uploads -> presigned PUT -> complete -> /v1/assets with SHA256 dedup & concurrency lock."""
         path = Path(local_path)
         if not path.exists():
             raise FileNotFoundError(f"Asset file not found: {path}")
 
         sid = station or self.auth_store.get_active_station()
         sha256 = compute_file_sha256(path)
-        if not force:
-            cached = self.asset_cache.get(sid, sha256)
-            if cached and cached.get("asset_id"):
-                cached["reused_from_cache"] = True
-                return cached
+        lock_key = f"{sid}:{sha256}"
+        lock = self._upload_locks.setdefault(lock_key, asyncio.Lock())
 
-        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        size_bytes = path.stat().st_size
+        async with lock:
+            if not force:
+                cached = self.asset_cache.get(sid, sha256)
+                if cached and cached.get("asset_id"):
+                    cached["reused_from_cache"] = True
+                    return cached
 
-        # 1. Request presigned upload URL
-        up = await self._request_json(
-            "POST",
-            "/uploads",
-            station=sid,
-            json_body={
-                "filename": path.name,
-                "content_type": content_type,
-                "size_bytes": size_bytes,
+            content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            size_bytes = path.stat().st_size
+
+            # 1. Request presigned upload URL
+            up = await self._request_json(
+                "POST",
+                "/uploads",
+                station=sid,
+                json_body={
+                    "filename": path.name,
+                    "content_type": content_type,
+                    "size_bytes": size_bytes,
+                    "sha256": sha256,
+                },
+            )
+            # Support instant dedup if backend returns an already-registered asset_id directly
+            if up.get("deduplicated") and up.get("asset_id"):
+                result = {
+                    "asset_id": str(up["asset_id"]),
+                    "sha256": sha256,
+                    "status": "available",
+                    "asset_type": asset_type,
+                    "filename": path.name,
+                    "station": sid,
+                    "reused_from_cache": True,
+                }
+                self.asset_cache.put(sid, sha256, result)
+                return result
+
+            upload_id = up["upload_id"]
+            upload_url = up["upload_url"]
+            upload_headers = dict(up.get("headers") or {})
+            upload_headers.setdefault("Content-Type", content_type)
+
+            # 2. Stream PUT file bytes to presigned URL
+            file_bytes = path.read_bytes()
+            async with self._client(timeout=max(self.timeout, 180.0)) as client:
+                put_resp = await client.put(upload_url, content=file_bytes, headers=upload_headers)
+                if put_resp.status_code >= 400:
+                    raise AiTokenError(
+                        f"预签名文件上传失败 ({put_resp.status_code})",
+                        status_code=put_resp.status_code,
+                    )
+
+            # 3. Complete upload
+            await self._request_json(
+                "POST",
+                f"/uploads/{upload_id}/complete",
+                station=sid,
+                json_body={"sha256": sha256},
+            )
+
+            # 4. Register asset
+            asset = await self._request_json(
+                "POST",
+                "/assets",
+                station=sid,
+                json_body={
+                    "upload_id": upload_id,
+                    "type": asset_type,
+                    "name": path.name,
+                },
+            )
+            asset_id = asset["id"]
+
+            # 5. Poll until status == "available"
+            deadline = time.time() + max_wait
+            current = asset
+            wait_s = poll_interval
+            while current.get("status") != "available":
+                if current.get("status") in ("failed", "rejected", "deleted"):
+                    raise AiTokenError(
+                        f"素材 {asset_id} 审核/处理失败: {current.get('error') or current.get('status')}",
+                        payload=current,
+                    )
+                if time.time() > deadline:
+                    raise AiTokenError(f"等待素材 {asset_id} 就绪超时 ({max_wait}s)")
+                await asyncio.sleep(wait_s)
+                wait_s = min(wait_s * 1.4, 5.0)
+                current = await self._request_json("GET", f"/assets/{asset_id}", station=sid)
+
+            result = {
+                "asset_id": asset_id,
                 "sha256": sha256,
-            },
-        )
-        upload_id = up["upload_id"]
-        upload_url = up["upload_url"]
-        upload_headers = dict(up.get("headers") or {})
-        upload_headers.setdefault("Content-Type", content_type)
-
-        # 2. Stream PUT file bytes to presigned URL
-        file_bytes = path.read_bytes()
-        async with self._client(timeout=max(self.timeout, 180.0)) as client:
-            put_resp = await client.put(upload_url, content=file_bytes, headers=upload_headers)
-            if put_resp.status_code >= 400:
-                raise AiTokenError(
-                    f"预签名文件上传失败 ({put_resp.status_code})",
-                    status_code=put_resp.status_code,
-                )
-
-        # 3. Complete upload
-        await self._request_json(
-            "POST",
-            f"/uploads/{upload_id}/complete",
-            station=sid,
-            json_body={"sha256": sha256},
-        )
-
-        # 4. Register asset
-        asset = await self._request_json(
-            "POST",
-            "/assets",
-            station=sid,
-            json_body={
-                "upload_id": upload_id,
-                "type": asset_type,
-                "name": path.name,
-            },
-        )
-        asset_id = asset["id"]
-
-        # 5. Poll until status == "available"
-        deadline = time.time() + max_wait
-        current = asset
-        wait_s = poll_interval
-        while current.get("status") != "available":
-            if current.get("status") in ("failed", "rejected", "deleted"):
-                raise AiTokenError(
-                    f"素材 {asset_id} 审核/处理失败: {current.get('error') or current.get('status')}",
-                    payload=current,
-                )
-            if time.time() > deadline:
-                raise AiTokenError(f"等待素材 {asset_id} 就绪超时 ({max_wait}s)")
-            await asyncio.sleep(wait_s)
-            wait_s = min(wait_s * 1.4, 5.0)
-            current = await self._request_json("GET", f"/assets/{asset_id}", station=sid)
-
-        result = {
-            "asset_id": asset_id,
-            "sha256": sha256,
-            "status": "available",
-            "asset_type": asset_type,
-            "filename": path.name,
-            "station": sid,
-            "reused_from_cache": False,
-        }
-        self.asset_cache.put(sid, sha256, result)
-        return result
+                "status": "available",
+                "asset_type": asset_type,
+                "filename": path.name,
+                "station": sid,
+                "reused_from_cache": False,
+            }
+            self.asset_cache.put(sid, sha256, result)
+            return result
 
     async def import_asset_from_url(
         self,
@@ -554,7 +610,7 @@ class AiTokenClient:
         size: str = "1920x1080",
         station: str | None = None,
     ) -> dict[str, Any]:
-        """Call POST /v1/images/generations and decode b64_json (or download url) to disk."""
+        """Call POST /v1/images/generations and atomically write decoded PNG to disk."""
         sid = station or self.auth_store.get_active_station()
         resp = await self._request_json(
             "POST",
@@ -574,7 +630,13 @@ class AiTokenClient:
         dest = Path(output_path)
         dest.parent.mkdir(parents=True, exist_ok=True)
         if first.get("b64_json"):
-            dest.write_bytes(base64.b64decode(first["b64_json"]))
+            tmp_p = make_sibling_tmp_path(dest)
+            try:
+                tmp_p.write_bytes(base64.b64decode(first["b64_json"]))
+                os.replace(tmp_p, dest)
+            except BaseException:
+                tmp_p.unlink(missing_ok=True)
+                raise
         elif first.get("url"):
             await self.download_file(first["url"], dest)
         else:
@@ -604,6 +666,24 @@ class AiTokenClient:
             extra_headers={"Idempotency-Key": idempotency_key},
         )
 
+    async def cancel_video_generation(
+        self,
+        task_id: str,
+        *,
+        station: str | None = None,
+    ) -> dict[str, Any]:
+        """Best-effort upstream cancellation for in-flight video tasks."""
+        sid = station or self.auth_store.get_active_station()
+        for path in (f"/videos/tasks/{task_id}/cancel", f"/videos/generations/{task_id}/cancel"):
+            try:
+                res = await self._request_json("POST", path, station=sid, max_retries=1)
+                return {"ok": True, "task_id": task_id, "upstream": res}
+            except AiTokenError as exc:
+                if exc.status_code == 404:
+                    continue
+                return {"ok": False, "task_id": task_id, "error": str(exc)}
+        return {"ok": False, "task_id": task_id, "error": "cancel_endpoint_not_supported"}
+
     async def poll_video_generation(
         self,
         task_id: str,
@@ -611,34 +691,51 @@ class AiTokenClient:
         station: str | None = None,
         poll_interval: float = 2.0,
         max_wait: float = 900.0,
+        cancel_event: asyncio.Event | None = None,
         on_progress: Optional[Callable[[dict[str, Any]], None]] = None,
     ) -> dict[str, Any]:
-        """Poll GET /v1/videos/generations/{id} with phase='submitting' handling & 429 backoff."""
+        """Poll GET /v1/videos/generations/{id} with phase='submitting', Retry-After, ETA & cancellation."""
         sid = station or self.auth_store.get_active_station()
-        deadline = time.time() + max_wait
+        started_at = time.time()
+        deadline = started_at + max_wait
         wait_s = max(0.05, poll_interval)
         while True:
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError(f"Task {task_id} cancelled by user")
+
             _, api_base, headers = self._get_station_and_headers(sid)
             url = f"{api_base}/videos/generations/{task_id}"
             async with self._client() as client:
                 resp = await client.get(url, headers=headers)
             if resp.status_code == 429:
-                retry_after = float(resp.headers.get("Retry-After") or wait_s)
-                await asyncio.sleep(min(retry_after, 30.0))
+                retry_after = _parse_retry_after(resp.headers.get("Retry-After"), fallback=wait_s)
+                await asyncio.sleep(retry_after)
                 continue
             if resp.status_code >= 500:
                 if time.time() > deadline:
-                    raise AiTokenError(f"轮询视频任务 {task_id} 服务端错误 ({resp.status_code})")
+                    raise AiTokenError(
+                        f"轮询视频任务 {task_id} 服务端错误 ({resp.status_code})",
+                        status_code=resp.status_code,
+                    )
                 await asyncio.sleep(min(wait_s, 10.0))
                 wait_s = min(wait_s * 1.5, 10.0)
                 continue
             if resp.status_code >= 400:
                 raise AiTokenError(
-                    f"查询视频任务 {task_id} 失败 ({resp.status_code}): {resp.text[:300]}",
+                    f"查询视频任务 {task_id} 失败 ({resp.status_code}): {redact_text(resp.text[:300])}",
                     status_code=resp.status_code,
                 )
 
             data = resp.json()
+            # Normalize progress/ETA telemetry for downstream AI & UI consumers
+            pct = data.get("progress_pct") if data.get("progress_pct") is not None else data.get("progress")
+            if pct is not None:
+                data["progress_pct"] = max(0, min(100, int(pct)))
+            elapsed = max(0.1, time.time() - started_at)
+            if data.get("eta_sec") is None and data.get("progress_pct") and 0 < data["progress_pct"] < 100:
+                data["eta_sec"] = max(1, int(round(elapsed * (100 - data["progress_pct"]) / data["progress_pct"])))
+            data.setdefault("poll_after_sec", round(wait_s, 2))
+
             if on_progress is not None:
                 try:
                     on_progress(data)
@@ -646,8 +743,10 @@ class AiTokenClient:
                     pass
 
             status = str(data.get("status") or "").lower()
-            phase = str(data.get("phase") or "").lower()
+            phase = str(data.get("phase") or data.get("stage") or "").lower()
             if status == "succeeded":
+                data["progress_pct"] = 100
+                data["eta_sec"] = 0
                 return data
             if status in ("failed", "cancelled", "canceled", "rejected"):
                 raise AiTokenError(
@@ -658,22 +757,36 @@ class AiTokenClient:
             if time.time() > deadline:
                 raise AiTokenError(f"视频生成任务 {task_id} 轮询超时 ({max_wait}s)")
 
-            # Keep smooth interval while submitting or processing
             sleep_for = wait_s if phase != "submitting" else min(wait_s, 2.0)
+            if data.get("poll_after_sec") and poll_interval >= 1.0:
+                sleep_for = min(float(data["poll_after_sec"]), 10.0)
             await asyncio.sleep(sleep_for)
             wait_s = min(wait_s * 1.25, 8.0)
 
     async def download_file(self, url: str, dest_path: Path) -> Path:
+        """Atomically stream-download a remote file via sibling .part.tmp + os.replace."""
         dest = Path(dest_path)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        async with self._client(timeout=max(self.timeout, 300.0)) as client:
-            async with client.stream("GET", url) as resp:
-                if resp.status_code >= 400:
-                    raise AiTokenError(f"下载素材失败 ({resp.status_code})", status_code=resp.status_code)
-                with open(dest, "wb") as f:
-                    async for chunk in resp.aiter_bytes(chunk_size=1024 * 256):
-                        f.write(chunk)
-        return dest
+        tmp_path = make_sibling_tmp_path(dest, suffix=".part.tmp")
+        written = 0
+        try:
+            async with self._client(timeout=max(self.timeout, 300.0)) as client:
+                async with client.stream("GET", url) as resp:
+                    if resp.status_code >= 400:
+                        raise AiTokenError(f"下载素材失败 ({resp.status_code})", status_code=resp.status_code)
+                    with open(tmp_path, "wb") as f:
+                        async for chunk in resp.aiter_bytes(chunk_size=1024 * 256):
+                            f.write(chunk)
+                            written += len(chunk)
+                        f.flush()
+                        os.fsync(f.fileno())
+            if written == 0:
+                raise AiTokenError("下载素材返回空文件 (0 bytes)")
+            os.replace(tmp_path, dest)
+            return dest
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
 
     async def download_task_outputs(
         self,

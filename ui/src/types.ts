@@ -2,10 +2,12 @@ export type StationId = "cn" | "global";
 export type TrackId = "education" | "ecommerce" | "game_cg";
 export type AspectRatio = "16:9" | "9:16" | "21:9" | "1:1";
 export type ThemeMode = "dark" | "light";
+export type SafeZoneMode = "off" | "douyin_9x16" | "subtitle_16x9" | "cinema_21x9";
 
 export interface StationSummary {
   station: StationId;
   label: string;
+  short_label?: string;
   authenticated: boolean;
   key_masked: string;
   currency: string;
@@ -18,6 +20,7 @@ export interface AuthStatus {
   authenticated: boolean;
   station: StationId;
   station_label: string;
+  station_short?: string;
   web_base: string;
   api_base: string;
   currency: string;
@@ -56,6 +59,7 @@ export interface AnchorAsset {
   aspect_ratio?: string;
   status?: string;
   media_url?: string;
+  tags?: string[];
 }
 
 export interface ShotTake {
@@ -66,10 +70,12 @@ export interface ShotTake {
   template?: string;
   resolution?: string;
   is_draft?: boolean;
+  starred?: boolean;
   local_video_path?: string | null;
   local_last_frame_path?: string | null;
   media_url?: string | null;
   last_frame_media_url?: string | null;
+  poster_url?: string | null;
   charged_amount: number;
   prompt_used?: string;
   created_at?: string;
@@ -102,7 +108,7 @@ export interface Shot {
   motion_template?: string;
   motion_payload?: Record<string, unknown>;
   external_audio_path?: string | null;
-  status: "pending" | "queued" | "submitting" | "running" | "succeeded" | "failed" | "paused_budget";
+  status: "pending" | "queued" | "submitting" | "running" | "succeeded" | "failed" | "paused_budget" | "cancelled";
   progress: number;
   error?: string | null;
   attempts?: number;
@@ -118,13 +124,20 @@ export interface Chapter {
 }
 
 export interface ProjectDeliverables {
+  platform_preset?: string;
   subtitled_mp4?: string;
   subtitled_mp4_url?: string;
   clean_mp4?: string;
   clean_mp4_url?: string;
   srt_path?: string;
   srt_path_url?: string;
+  vtt_path?: string;
+  vtt_path_url?: string;
   ass_path?: string;
+  cover_jpg?: string | null;
+  cover_jpg_url?: string | null;
+  animatic_mp4?: string | null;
+  animatic_mp4_url?: string | null;
   subtitles_burned?: boolean;
   subtitle_count?: number;
   chapter_pack?: Array<{
@@ -134,6 +147,103 @@ export interface ProjectDeliverables {
     duration: number;
     media_url?: string;
   }>;
+}
+
+export interface CostLedgerEntry {
+  entry_id: string;
+  timestamp: string;
+  operation: string;
+  shot_id?: string | null;
+  take_number?: number | null;
+  model: string;
+  resolution?: string | null;
+  is_draft: boolean;
+  simulated: boolean;
+  currency: string;
+  amount: number;
+  task_id?: string | null;
+  note?: string;
+}
+
+export interface CostLedgerSummary {
+  currency: string;
+  currency_symbol: string;
+  entry_count: number;
+  total_charged: number;
+  draft_charged: number;
+  final_hd_charged: number;
+  image_anchor_charged: number;
+  free_motion_renders: number;
+  simulated_dry_runs: number;
+  by_model: Record<string, number>;
+  by_shot: Record<string, number>;
+  budget_limit?: number | null;
+  entries: CostLedgerEntry[];
+}
+
+export interface ValidationIssue {
+  code: string;
+  shot_id: string | null;
+  message: string;
+  fix_hint: string;
+}
+
+export interface StoryboardValidation {
+  valid: boolean;
+  blocking_errors: ValidationIssue[];
+  warnings: ValidationIssue[];
+  summary: {
+    chapters: number;
+    total_shots: number;
+    ai_shots: number;
+    motion_card_shots: number;
+    total_duration_seconds: number;
+    aspect_ratio: string;
+    blocking_error_count: number;
+    warning_count: number;
+  };
+}
+
+export interface DoctorCheck {
+  id: string;
+  name: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+  fix_hint: string;
+}
+
+export interface DoctorReport {
+  ok: boolean;
+  overall_status: "healthy" | "degraded" | "action_required";
+  passed: number;
+  warnings: number;
+  failed: number;
+  summary_lines: string[];
+  checks: DoctorCheck[];
+}
+
+export interface ConnectivityResult {
+  ok: boolean;
+  station: StationId;
+  station_label: string;
+  api_base: string;
+  latency_ms: number;
+  currency: string;
+  available_balance: number;
+  frozen_amount: number;
+  models_count: number;
+}
+
+export interface PlatformPreset {
+  id: string;
+  label: string;
+  aspect_ratio: AspectRatio;
+  resolution: string;
+  width: number;
+  height: number;
+  fps: number;
+  loudnorm_i: number;
+  safe_zone: string;
 }
 
 export interface VideoProject {
@@ -149,6 +259,7 @@ export interface VideoProject {
   anchors: AnchorAsset[];
   chapters: Chapter[];
   deliverables?: ProjectDeliverables;
+  cost_ledger?: CostLedgerEntry[];
   charged_amount: number;
   reserved_amount: number;
   updated_at?: string;
@@ -192,7 +303,7 @@ export interface StudioSnapshot {
   remote_error?: string | null;
   models: Array<Record<string, unknown>>;
   guardrails: GuardrailsConfig;
-  ffmpeg: { available: boolean; ffmpeg_path?: string | null; ffprobe_path?: string | null };
+  ffmpeg: { available: boolean; ffmpeg_path?: string | null; ffprobe_path?: string | null; version?: string | null };
   media_daemon: { origin: string; base_url: string };
   active_project: VideoProject | null;
   cost_estimate?: {
@@ -202,7 +313,12 @@ export interface StudioSnapshot {
     estimated_all_draft_480p: number;
     estimated_all_1080p: number;
     project_budget_limit: number;
+    min_balance_floor?: number | null;
+    exceeds_project_budget?: boolean;
   } | null;
+  validation?: StoryboardValidation | null;
+  cost_ledger?: CostLedgerSummary | null;
+  platform_presets?: PlatformPreset[];
   recent_projects: RecentProjectEntry[];
   ip_library: IPLibraryItem[];
   starter_templates: StarterTemplate[];

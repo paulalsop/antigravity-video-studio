@@ -5,8 +5,11 @@ import { AssetVault } from "./components/AssetVault";
 import { PromptInspector } from "./components/PromptInspector";
 import { StageMonitor } from "./components/StageMonitor";
 import { StoryboardDeck } from "./components/StoryboardDeck";
+import { buildDemoDoctorReport, buildDemoSnapshot } from "./demoSnapshot";
 import type {
   BrowserAuthSession,
+  ConnectivityResult,
+  DoctorReport,
   Shot,
   StationId,
   StudioSnapshot,
@@ -31,19 +34,42 @@ function parseToolPayload(result: unknown): Record<string, unknown> | null {
   }
 }
 
+function getUrlParams(): URLSearchParams {
+  try {
+    return new URLSearchParams(window.location.search);
+  } catch {
+    return new URLSearchParams();
+  }
+}
+
 function StudioApp() {
   const appRef = useRef<App | null>(null);
+  const urlParams = useMemo(() => getUrlParams(), []);
+  const isDemoMode = urlParams.get("demo") === "1";
+
   const [connected, setConnected] = useState(false);
   const [snapshot, setSnapshot] = useState<StudioSnapshot | null>(null);
   const [selectedShotId, setSelectedShotId] = useState<string | null>(null);
-  const [theme, setTheme] = useState<ThemeMode>("dark");
+  const [theme, setTheme] = useState<ThemeMode>(
+    urlParams.get("theme") === "light" ? "light" : "dark"
+  );
   const [compactTab, setCompactTab] = useState<"stage" | "inspector" | "vault">("stage");
+  const [selectedPreset, setSelectedPreset] = useState<string>("");
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; tone: "info" | "ok" | "error" } | null>(null);
 
   // Modals
-  const [showAuthModal, setShowAuthModal] = useState(false);
-  const [showGuardModal, setShowGuardModal] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(urlParams.get("modal") === "auth");
+  const [showGuardModal, setShowGuardModal] = useState(urlParams.get("modal") === "guardrails");
+  const [showDoctorModal, setShowDoctorModal] = useState(urlParams.get("modal") === "doctor");
+  const [showLedgerModal, setShowLedgerModal] = useState(urlParams.get("modal") === "ledger");
+
+  const [doctorReport, setDoctorReport] = useState<DoctorReport | null>(
+    isDemoMode ? buildDemoDoctorReport() : null
+  );
+  const [connResult, setConnResult] = useState<ConnectivityResult | null>(null);
+  const [connError, setConnError] = useState<string | null>(null);
+
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [stationChoice, setStationChoice] = useState<StationId>("cn");
   const [authSession, setAuthSession] = useState<BrowserAuthSession | null>(null);
@@ -53,11 +79,11 @@ function StudioApp() {
   const [budgetInput, setBudgetInput] = useState("50");
   const [pilotGateInput, setPilotGateInput] = useState(true);
 
-  const notify = useCallback((msg: string) => {
-    setToast(msg);
+  const notify = useCallback((msg: string, tone: "info" | "ok" | "error" = "info") => {
+    setToast({ msg, tone });
     setTimeout(() => {
-      setToast((cur) => (cur === msg ? null : cur));
-    }, 3400);
+      setToast((cur) => (cur?.msg === msg ? null : cur));
+    }, 3600);
   }, []);
 
   useEffect(() => {
@@ -94,24 +120,27 @@ function StudioApp() {
     });
   }, []);
 
-  const callTool = useCallback(
-    async (name: string, args: Record<string, unknown> = {}) => {
-      const app = appRef.current;
-      if (!app) {
-        throw new Error("MCP App host is not connected.");
-      }
-      const res = await app.callServerTool({ name, arguments: args });
-      const data = parseToolPayload(res);
-      if (data && data.ok === false && data.error) {
-        throw new Error(String(data.error));
-      }
-      return data;
-    },
-    []
-  );
+  const callTool = useCallback(async (name: string, args: Record<string, unknown> = {}) => {
+    const app = appRef.current;
+    if (!app) {
+      throw new Error("MCP App host is not connected.");
+    }
+    const res = await app.callServerTool({ name, arguments: args });
+    const data = parseToolPayload(res);
+    if (data && data.ok === false) {
+      const msg = String(data.message || data.error || "操作失败");
+      const hint = data.fix_hint ? `（${String(data.fix_hint)}）` : "";
+      throw new Error(`${msg}${hint}`);
+    }
+    return data;
+  }, []);
 
   const refreshStudio = useCallback(
     async (fetchRemote = true, projectId?: string) => {
+      if (isDemoMode && !connected) {
+        applySnapshot(buildDemoSnapshot({ unauth: urlParams.get("view") === "unauth" }));
+        return;
+      }
       try {
         const data = await callTool("app_refresh_studio", {
           fetch_remote: fetchRemote,
@@ -121,15 +150,20 @@ function StudioApp() {
           applySnapshot(data.snapshot as StudioSnapshot);
         }
       } catch (err) {
-        notify(`刷新失败：${err instanceof Error ? err.message : String(err)}`);
+        notify(`刷新失败：${err instanceof Error ? err.message : String(err)}`, "error");
       }
     },
-    [callTool, applySnapshot, notify]
+    [callTool, applySnapshot, notify, isDemoMode, connected, urlParams]
   );
 
   // Connect to Antigravity MCP App host via @modelcontextprotocol/ext-apps
   useEffect(() => {
-    const app = new App({ name: "Antigravity Video Studio", version: "0.1.0" });
+    if (isDemoMode) {
+      applySnapshot(buildDemoSnapshot({ unauth: urlParams.get("view") === "unauth" }));
+      return;
+    }
+
+    const app = new App({ name: "Antigravity Video Studio", version: "0.2.0" });
     appRef.current = app;
 
     app.ontoolresult = (params) => {
@@ -170,10 +204,11 @@ function StudioApp() {
       .catch(() => {
         // Standalone browser preview fallback
         setConnected(false);
+        applySnapshot(buildDemoSnapshot({ unauth: urlParams.get("view") === "unauth" }));
       });
-  }, [applySnapshot, refreshStudio]);
+  }, [applySnapshot, refreshStudio, isDemoMode, urlParams]);
 
-  // Background polling while any shot is submitting/running (keeps video & cursor untouched via Preact VDOM)
+  // Background polling while any shot is submitting/running
   useEffect(() => {
     if (!connected || !snapshot?.active_project) return;
     const hasRunning = snapshot.active_project.chapters.some((ch) =>
@@ -200,9 +235,9 @@ function StudioApp() {
           if (nextSess.status === "completed") {
             if (res?.snapshot) applySnapshot(res.snapshot as StudioSnapshot);
             setShowAuthModal(false);
-            notify("一键网页授权成功，API Key 已 0600 本地加密保存！");
+            notify("一键网页授权成功，API Key 已以 0600 权限本地原子落盘", "ok");
           } else if (nextSess.status === "expired" || nextSess.status === "error") {
-            notify(`授权会话结束：${nextSess.error || nextSess.status}`);
+            notify(`授权会话结束：${nextSess.error || nextSess.status}`, "error");
           }
         }
       } catch {
@@ -213,6 +248,7 @@ function StudioApp() {
   }, [authSession, callTool, applySnapshot, notify]);
 
   const project = snapshot?.active_project || null;
+  const currency = snapshot?.auth?.currency || "CNY";
   const currencySymbol = snapshot?.auth?.currency_symbol || "¥";
 
   const selectedShot: Shot | null = useMemo(() => {
@@ -245,28 +281,102 @@ function StudioApp() {
   const budgetLimit =
     project?.budget_limit ||
     snapshot?.cost_estimate?.project_budget_limit ||
-    (snapshot?.auth?.currency === "USD"
-      ? snapshot.guardrails.default_project_budget_usd
+    (currency === "USD"
+      ? snapshot?.guardrails?.default_project_budget_usd
       : snapshot?.guardrails?.default_project_budget_cny) ||
     20;
 
+  const balanceFloor =
+    currency === "USD"
+      ? snapshot?.guardrails?.min_balance_floor_usd ?? null
+      : snapshot?.guardrails?.min_balance_floor_cny ?? null;
+
   const spentAmount = project?.charged_amount || 0;
   const budgetPct = Math.min(100, Math.round((spentAmount / Math.max(0.01, budgetLimit)) * 100));
+  const isNearFloor =
+    snapshot?.quota !== null &&
+    snapshot?.quota !== undefined &&
+    balanceFloor !== null &&
+    snapshot.quota.available_balance <= balanceFloor * 1.15;
+  const isBudgetHigh = budgetPct >= 85;
+
+  // Detected station preview while typing API Key
+  const typedKeyStation = useMemo<StationId | null>(() => {
+    const trimmed = apiKeyInput.trim();
+    if (trimmed.length < 4) return null;
+    return trimmed.startsWith("sk-cn-") ? "cn" : "global";
+  }, [apiKeyInput]);
 
   // Action Handlers
   const handleSaveApiKey = async () => {
     if (!apiKeyInput.trim()) return;
     setBusyAction("auth");
+    setConnError(null);
     try {
-      const res = await callTool("app_save_api_key", {
-        api_key: apiKeyInput.trim(),
-      });
+      const res = await callTool("app_save_api_key", { api_key: apiKeyInput.trim() });
       if (res?.snapshot) applySnapshot(res.snapshot as StudioSnapshot);
       setApiKeyInput("");
       setShowAuthModal(false);
-      notify("API Key 已安全保存（0600 权限），双站路由已自动生效！");
+      notify("API Key 已以 0600 权限原子保存，双站自动路由已生效", "ok");
     } catch (err) {
-      notify(`保存失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleTestConnectivity = async () => {
+    setBusyAction("test_conn");
+    setConnResult(null);
+    setConnError(null);
+    if (!connected) {
+      setTimeout(() => {
+        setConnResult({
+          ok: true,
+          station: stationChoice,
+          station_label: stationChoice === "cn" ? "国内站 cn.aitoken.tools" : "国际站 aitoken.tools",
+          api_base: stationChoice === "cn" ? "https://cn-api.aitoken.tools/v1" : "https://api.aitoken.tools/v1",
+          latency_ms: 38.4,
+          currency: stationChoice === "cn" ? "CNY" : "USD",
+          available_balance: 186.4,
+          frozen_amount: 0,
+          models_count: 12,
+        });
+        setBusyAction(null);
+      }, 180);
+      return;
+    }
+    try {
+      const res = await callTool("app_test_connectivity", { station: stationChoice });
+      setConnResult(res as unknown as ConnectivityResult);
+      notify("连通性测试通过，密钥有效", "ok");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setConnError(msg);
+      notify(`连通性异常：${msg}`, "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRunDoctor = async (autoCleanupTmp = false) => {
+    setShowDoctorModal(true);
+    setBusyAction("doctor");
+    if (!connected) {
+      setDoctorReport(buildDemoDoctorReport());
+      setBusyAction(null);
+      return;
+    }
+    try {
+      const res = await callTool("app_run_doctor", {
+        test_connectivity: true,
+        auto_cleanup_tmp: autoCleanupTmp,
+        project_id: project?.project_id,
+      });
+      setDoctorReport(res as unknown as DoctorReport);
+      if (autoCleanupTmp) notify("已完成环境体检与临时文件清理", "ok");
+    } catch (err) {
+      notify(`体检失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setBusyAction(null);
     }
@@ -284,10 +394,10 @@ function StudioApp() {
         } catch {
           window.open(sess.auth_url, "_blank", "noopener");
         }
-        notify("已打开浏览器授权页，完成确认后将自动回调连接...");
+        notify("已打开浏览器授权页，确认后将自动回调连接");
       }
     } catch (err) {
-      notify(`启动授权失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`启动授权失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setBusyAction(null);
     }
@@ -295,13 +405,16 @@ function StudioApp() {
 
   const handleSwitchStation = async (sid: StationId) => {
     setStationChoice(sid);
+    setConnResult(null);
+    setConnError(null);
+    if (!connected) return;
     setBusyAction("station");
     try {
       const res = await callTool("app_switch_station", { station: sid });
       if (res?.snapshot) applySnapshot(res.snapshot as StudioSnapshot);
-      notify(`已切换至 ${sid === "cn" ? "国内站 cn.aitoken.tools (CNY)" : "国际站 aitoken.tools (USD)"}`);
+      notify(`已切换至 ${sid === "cn" ? "CN · cn-api (CNY ¥)" : "Global · api (USD $)"}`, "ok");
     } catch (err) {
-      notify(`切换失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`切换失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setBusyAction(null);
     }
@@ -317,9 +430,9 @@ function StudioApp() {
       });
       await refreshStudio(false, project?.project_id);
       setShowGuardModal(false);
-      notify("费用护栏规则已更新！");
+      notify("预算护栏规则已保存", "ok");
     } catch (err) {
-      notify(`更新失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`更新失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setBusyAction(null);
     }
@@ -330,9 +443,9 @@ function StudioApp() {
     try {
       const res = await callTool("app_select_project", { template_id: templateId });
       if (res?.snapshot) applySnapshot(res.snapshot as StudioSnapshot);
-      notify("已载入赛道模板分镜骨架！");
+      notify("已载入赛道模板分镜骨架", "ok");
     } catch (err) {
-      notify(`载入模板失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`载入模板失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setBusyAction(null);
     }
@@ -349,9 +462,9 @@ function StudioApp() {
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify("已保存五维提示词与联动字幕！");
+      notify("已保存五维提示词与联动字幕", "ok");
     } catch (err) {
-      notify(`保存失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setBusyAction(null);
     }
@@ -373,12 +486,17 @@ function StudioApp() {
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify("局部重拍完成，已作为新 Take 保留全部历史版本！");
+      notify("新 Take 生成完毕，全部历史版本已保留", "ok");
     } catch (err) {
-      notify(`重拍失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`重拍失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const handleQuickReroll = async (shotId: string) => {
+    const target = project?.chapters.flatMap((c) => c.shots).find((s) => s.shot_id === shotId);
+    await handleRerollShot(shotId, {}, target?.draft);
   };
 
   const handleUpgradeDraft = async (shotId: string) => {
@@ -392,15 +510,31 @@ function StudioApp() {
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify("480p 样片已通过原种子无损直升 1080p 成片！");
+      notify("480p 样片已通过原种子无损直升 1080p 成片", "ok");
     } catch (err) {
-      notify(`升级失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`升级失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setBusyAction(null);
     }
   };
 
   const handleSelectTake = async (shotId: string, takeNumber: number) => {
+    if (!connected && project) {
+      const updated = {
+        ...project,
+        chapters: project.chapters.map((c) => ({
+          ...c,
+          shots: c.shots.map((s) =>
+            s.shot_id === shotId
+              ? { ...s, active_take_index: s.takes.findIndex((t) => t.take_number === takeNumber) }
+              : s
+          ),
+        })),
+      };
+      setSnapshot((prev) => (prev ? { ...prev, active_project: updated } : prev));
+      notify(`已切换当前选用为 Take #${takeNumber}`);
+      return;
+    }
     try {
       const res = await callTool("app_select_take", {
         project_id: project?.project_id,
@@ -410,9 +544,155 @@ function StudioApp() {
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify(`已切换镜头当前选用为 Take #${takeNumber}`);
+      notify(`已切换镜头当前选用为 Take #${takeNumber}`, "ok");
     } catch (err) {
-      notify(`切换失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`切换失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    }
+  };
+
+  const handleToggleTakeStar = async (shotId: string, takeNumber: number) => {
+    if (!connected && project) {
+      const updated = {
+        ...project,
+        chapters: project.chapters.map((c) => ({
+          ...c,
+          shots: c.shots.map((s) =>
+            s.shot_id === shotId
+              ? {
+                  ...s,
+                  takes: s.takes.map((t) =>
+                    t.take_number === takeNumber ? { ...t, starred: !t.starred } : t
+                  ),
+                }
+              : s
+          ),
+        })),
+      };
+      setSnapshot((prev) => (prev ? { ...prev, active_project: updated } : prev));
+      return;
+    }
+    try {
+      const res = await callTool("app_toggle_take_star", {
+        project_id: project?.project_id,
+        shot_id: shotId,
+        take_number: takeNumber,
+      });
+      if (res?.project && snapshot) {
+        setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
+      }
+      notify(`已更新 Take #${takeNumber} 星标锁定状态`, "ok");
+    } catch (err) {
+      notify(`星标操作失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    }
+  };
+
+  const handleMoveShot = async (shotId: string, direction: "up" | "down") => {
+    setBusyAction(`move:${shotId}`);
+    try {
+      const res = await callTool("app_reorder_shots", {
+        project_id: project?.project_id,
+        move_shot_id: shotId,
+        direction,
+      });
+      if (res?.project && snapshot) {
+        setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
+      }
+      notify("镜头顺序已更新", "ok");
+    } catch (err) {
+      notify(`重排失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleReorderChapterShots = async (chapterId: string, orderedShotIds: string[]) => {
+    setBusyAction("reorder");
+    try {
+      const res = await callTool("app_reorder_shots", {
+        project_id: project?.project_id,
+        chapter_id: chapterId,
+        ordered_shot_ids: orderedShotIds,
+      });
+      if (res?.project && snapshot) {
+        setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
+      }
+      notify("已通过拖拽更新镜头时间线顺序", "ok");
+    } catch (err) {
+      notify(`重排失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleChainLastFrame = async (shotId: string) => {
+    setBusyAction(`chain:${shotId}`);
+    try {
+      const res = await callTool("app_chain_last_frame", {
+        project_id: project?.project_id,
+        shot_id: shotId,
+      });
+      if (res?.project && snapshot) {
+        setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
+      }
+      notify("已提取尾帧并绑定为下一镜首帧续接锚点", "ok");
+    } catch (err) {
+      notify(`尾帧续接失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleExtractCover = async (shotId: string, timestamp: number) => {
+    setBusyAction(`cover:${shotId}`);
+    try {
+      const res = await callTool("app_extract_cover", {
+        project_id: project?.project_id,
+        shot_id: shotId,
+        timestamp,
+      });
+      if (res?.project && snapshot) {
+        setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
+      }
+      notify("已抽取高清封面 cover.jpg 并归档至交付箱", "ok");
+    } catch (err) {
+      notify(`抽取封面失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handlePreviewAnimatic = async () => {
+    if (!project) return;
+    setBusyAction("animatic");
+    try {
+      const res = await callTool("app_preview_animatic", {
+        project_id: project.project_id,
+        resolution: "720p",
+      });
+      if (res?.project && snapshot) {
+        setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
+      }
+      notify("$0 Animatic 粗剪预演片已合成，已归档至左下角交付箱", "ok");
+    } catch (err) {
+      notify(`预演合成失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCancelRun = async () => {
+    if (!project) return;
+    setBusyAction("cancel");
+    try {
+      const res = await callTool("app_cancel_run", { project_id: project.project_id });
+      if (res?.project && snapshot) {
+        setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
+      }
+      notify("已取消在途任务并释放冻结预算", "ok");
+    } catch (err) {
+      notify(`取消失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -422,15 +702,16 @@ function StudioApp() {
     try {
       const res = await callTool("app_compose_project", {
         project_id: project.project_id,
+        ...(selectedPreset ? { platform_preset: selectedPreset } : {}),
         burn_subtitles: true,
         export_chapter_packs: true,
       });
       if (res?.project && snapshot) {
         setSnapshot({ ...snapshot, active_project: res.project as StudioSnapshot["active_project"] });
       }
-      notify("FFmpeg 母带合成完成！含字幕成片、纯净母片+.srt与分章节包已就绪。");
+      notify("FFmpeg 母带合成完成！成片、母片、.srt/.vtt 与高清封面已就绪", "ok");
     } catch (err) {
-      notify(`合成失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`合成失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setBusyAction(null);
     }
@@ -451,10 +732,10 @@ function StudioApp() {
       await appRef.current?.updateModelContext({
         content: [{ type: "text", text: contextText }],
       });
-      notify(`已将镜头 #${String(shot.index).padStart(2, "0")} 上下文挂载回对话，直接发消息让 AI 精修吧！`);
+      notify(`已将镜头 #${String(shot.index).padStart(2, "0")} 上下文挂载回对话`, "ok");
     } catch {
       await navigator.clipboard?.writeText(contextText).catch(() => {});
-      notify("已复制镜头上下文到剪贴板，可直接在对话中粘贴让 AI 局部改镜。");
+      notify("已复制镜头上下文到剪贴板，可直接在对话中粘贴让 AI 局部改镜");
     }
   };
 
@@ -487,7 +768,7 @@ function StudioApp() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: p }),
     });
-    notify("已在 Finder 中高亮定位文件！");
+    notify("已在系统文件管理器中定位文件", "ok");
   };
 
   const handleSaveCopy = async (p: string, filename: string) => {
@@ -499,9 +780,11 @@ function StudioApp() {
     });
     const data = await resp.json();
     if (data.ok) {
-      notify(`已另存至桌面：${filename}`);
+      notify(`已另存至桌面：${filename}`, "ok");
     }
   };
+
+  const ledger = snapshot?.cost_ledger || null;
 
   return (
     <div class="app-shell">
@@ -514,51 +797,81 @@ function StudioApp() {
             <div class="proj-pill">
               <span class="proj-badge">{TRACK_LABELS[project.track] || "视频工程"}</span>
               <span class="proj-pill-title">
-                {project.title} · 共 {project.chapters.length} 章 {totalShots} 镜 ({Math.floor(totalDuration / 60)}:{String(totalDuration % 60).padStart(2, "0")})
+                {project.title} · {project.chapters.length}章 {totalShots}镜 ({Math.floor(totalDuration / 60)}:{String(totalDuration % 60).padStart(2, "0")})
               </span>
             </div>
           )}
         </div>
 
         <div class="top-right">
+          {/* Station Auto-Routing Badge */}
           <button
-            class={`station-pill ${snapshot?.auth?.authenticated ? "" : "offline"}`}
+            class={`station-pill ${snapshot?.auth?.authenticated ? snapshot.auth.station : "offline"}`}
             onClick={() => setShowAuthModal(true)}
-            title="点击切换国内站/国际站或配置 API Key"
+            title="点击切换国内站 cn-api / 国际站 api 或测试连通性"
           >
             <span class={`dot-live ${snapshot?.auth?.authenticated ? "" : "offline"}`} />
             <span>
               {snapshot?.auth?.authenticated
-                ? snapshot.auth.station_label
-                : "未连接 · 点击配置 API Key"}
+                ? snapshot.auth.station_short || (snapshot.auth.station === "cn" ? "CN · cn-api" : "Global · api")
+                : "未连接 · 配置密钥"}
             </span>
           </button>
 
+          {/* Balance & Budget Watermark Bar */}
           <button
-            class="wallet-bar"
+            class={`wallet-bar ${isNearFloor || isBudgetHigh ? "warn" : ""}`}
             onClick={() => setShowGuardModal(true)}
-            title="点击设置余额保底水位与单工程预算护栏"
+            title="点击设置保底水位与单工程预算上限"
           >
             <span>
-              可用{" "}
-              <span class="wallet-val">
+              余额{" "}
+              <span class="wallet-val tabular-num">
                 {snapshot?.quota
                   ? `${currencySymbol}${snapshot.quota.available_balance.toFixed(2)}`
                   : "--"}
               </span>
             </span>
-            <span style={{ opacity: 0.35 }}>|</span>
-            <div class="budget-mini">
+            <span style={{ opacity: 0.3 }}>|</span>
+            <div class="budget-mini tabular-num">
               <span>
-                本片 {currencySymbol}
-                {spentAmount.toFixed(2)} / {currencySymbol}
-                {budgetLimit}
+                {currencySymbol}{spentAmount.toFixed(2)}/{currencySymbol}{budgetLimit}
               </span>
               <div class="budget-track">
-                <div class="budget-fill" style={{ width: `${budgetPct}%` }} />
+                <div
+                  class={`budget-fill ${budgetPct >= 90 ? "danger" : budgetPct >= 70 ? "warn" : ""}`}
+                  style={{ width: `${budgetPct}%` }}
+                />
               </div>
             </div>
           </button>
+
+          <button
+            class="btn-icon"
+            onClick={() => handleRunDoctor(false)}
+            title="一键环境与连通性体检 (avt_doctor)"
+          >
+            🩺 体检
+          </button>
+
+          <button
+            class="btn-icon"
+            onClick={() => setShowLedgerModal(true)}
+            title="查看全工程成本账本明细"
+          >
+            💰 账本
+          </button>
+
+          {project && (
+            <button
+              class="btn-icon"
+              disabled={busyAction !== null}
+              onClick={handlePreviewAnimatic}
+              title="零成本合成全片分镜预演片 ($0 Animatic)"
+            >
+              {busyAction === "animatic" ? "⏳ 预演中..." : "🎬 $0预演"}
+            </button>
+          )}
 
           <button
             class="btn-icon"
@@ -575,10 +888,29 @@ function StudioApp() {
           >
             {busyAction === "compose"
               ? "⏳ FFmpeg 合成中..."
-              : "🎞️ 一键导出成片 (.MP4 + .SRT)"}
+              : "🎞️ 导出成片 (.MP4/.SRT/.VTT)"}
           </button>
         </div>
       </header>
+
+      {/* Friendly Unauthenticated Zero-Friction Onboarding Banner */}
+      {snapshot && !snapshot.auth.authenticated && (
+        <div class="unauth-banner">
+          <div class="unauth-text">
+            <strong>欢迎使用 Antigravity Video Studio</strong> — 当前未绑定 aitoken 密钥。您现在即可免费使用
+            <strong> 60fps 纯代码动效卡</strong> 与 <strong>$0 Animatic 预演</strong>；连接密钥后自动识别
+            <code>sk-cn-*</code>（国内站 CNY）与 <code>sk-*</code>（国际站 USD）。
+          </div>
+          <div style={{ display: "flex", gap: "8px", flexShrink: 0 }}>
+            <button class="btn-export" onClick={() => setShowAuthModal(true)}>
+              🔐 立即配置 API Key / 一键登录
+            </button>
+            <button class="btn-icon" onClick={() => handleRunDoctor(false)}>
+              🩺 检查本机环境
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Compact Responsive Navigation Bar (Aux Pane narrow width) */}
       <nav class="compact-nav">
@@ -608,15 +940,18 @@ function StudioApp() {
           project={project}
           ipLibrary={snapshot?.ip_library || []}
           starterTemplates={snapshot?.starter_templates || []}
+          platformPresets={snapshot?.platform_presets || []}
+          selectedPreset={selectedPreset}
           mediaBaseUrl={mediaBaseUrl}
           busyAction={busyAction}
+          onChangePreset={setSelectedPreset}
           onUploadedAnchor={handleUploadedAnchor}
           onSelectTemplate={handleSelectTemplate}
           onRefresh={() => refreshStudio(false, project?.project_id)}
           onRevealPath={handleRevealPath}
           onSaveCopy={handleSaveCopy}
           onCompose={handleCompose}
-          onNotify={notify}
+          onNotify={(m) => notify(m, "info")}
         />
 
         <main class="col-center">
@@ -631,13 +966,24 @@ function StudioApp() {
                 onSelectShot={setSelectedShotId}
                 onUpgradeDraft={handleUpgradeDraft}
                 onSaveCopy={handleSaveCopy}
+                onExtractCover={handleExtractCover}
+                onRetryShot={handleQuickReroll}
+                onCancelRun={handleCancelRun}
+                onPreviewAnimatic={handlePreviewAnimatic}
               />
               <StoryboardDeck
                 project={project}
                 selectedShotId={selectedShot?.shot_id || null}
                 currencySymbol={currencySymbol}
+                validation={snapshot?.validation}
+                busyAction={busyAction}
                 onSelectShot={setSelectedShotId}
                 onSelectTake={handleSelectTake}
+                onToggleTakeStar={handleToggleTakeStar}
+                onMoveShot={handleMoveShot}
+                onReorderChapterShots={handleReorderChapterShots}
+                onChainLastFrame={handleChainLastFrame}
+                onQuickReroll={handleQuickReroll}
               />
             </>
           ) : (
@@ -647,7 +993,7 @@ function StudioApp() {
                 欢迎进入 Antigravity Video Studio
               </h2>
               <p style={{ color: "var(--text-muted)", maxWidth: "520px", fontSize: "12.5px" }}>
-                选一个成熟的三赛道开箱骨架即刻开拍，或在左侧聊天框直接告诉导演你想做什么视频（教育讲解、商品带货、游戏 CG 或 45 分钟多章节精品网课）。
+                选一个成熟的三赛道开箱骨架即刻开拍，先用 $0 Animatic 预演审节奏，再按需跑 480p 样片直升 1080p。
               </p>
               <div class="empty-tpl-grid">
                 {(snapshot?.starter_templates || []).map((tpl) => (
@@ -674,6 +1020,9 @@ function StudioApp() {
             project={project}
             shot={selectedShot}
             currencySymbol={currencySymbol}
+            currency={currency}
+            quota={snapshot?.quota || null}
+            guardrails={snapshot?.guardrails || null}
             busyAction={busyAction}
             onSaveShot={handleSaveShot}
             onRerollShot={handleRerollShot}
@@ -683,23 +1032,24 @@ function StudioApp() {
           <aside class="col-right">
             <div class="insp-title">🎯 五维提示词与音画字精修台</div>
             <div class="dim-block" style={{ marginTop: "8px" }}>
-              <div class="dim-label">零抽卡三原则</div>
-              <div style={{ fontSize: "11.5px", color: "var(--text-muted)", lineHeight: 1.6 }}>
-                1. 先锁定定妆图 / 商品实物图锚点（SHA256 跨镜复用）<br />
-                2. 商业/CG 先跑 480p 样片确认，满意后原种子无损直升 1080p<br />
-                3. 公式推导与卖点价格用 60fps 纯代码动效卡，零费用、零错别字
+              <div class="dim-label">零抽卡四原则</div>
+              <div style={{ fontSize: "11.5px", color: "var(--text-muted)", lineHeight: 1.65 }}>
+                1. 先跑 $0 Animatic 预演确认节奏与口播时长<br />
+                2. 锁定定妆图 / 商品实物图锚点（SHA256 跨镜复用）<br />
+                3. 商业/CG 先跑 480p 样片确认，满意后原种子直升 1080p<br />
+                4. 公式推导与卖点价格用 60fps 纯代码动效卡，零费用零错字
               </div>
             </div>
           </aside>
         )}
       </div>
 
-      {/* Dual-Station Auth Modal */}
+      {/* Dual-Station Auth & Connectivity Modal */}
       {showAuthModal && (
         <div class="modal-backdrop" onClick={() => setShowAuthModal(false)}>
           <div class="modal-card" onClick={(e) => e.stopPropagation()}>
             <div class="modal-title">
-              <span>🔐 双站连接与私密鉴权</span>
+              <span>🔐 双站连接、私密鉴权与连通性测试</span>
               <button class="btn-icon" onClick={() => setShowAuthModal(false)}>✕</button>
             </div>
 
@@ -708,22 +1058,29 @@ function StudioApp() {
                 class={`seg-tab ${stationChoice === "cn" ? "active" : ""}`}
                 onClick={() => handleSwitchStation("cn")}
               >
-                🇨🇳 国内站 cn.aitoken.tools (CNY ¥)
+                🇨🇳 国内站 cn-api (CNY ¥)
               </button>
               <button
                 class={`seg-tab ${stationChoice === "global" ? "active" : ""}`}
                 onClick={() => handleSwitchStation("global")}
               >
-                🌐 国际站 aitoken.tools (USD $)
+                🌐 国际站 api (USD $)
               </button>
             </div>
 
             <div class="dim-block">
-              <div class="dim-label">通道一：私密粘贴 API Key（自动识别 sk-cn- / sk-）</div>
+              <div class="dim-label">
+                <span>通道一：私密粘贴 API Key（自动识别路由）</span>
+                {typedKeyStation && (
+                  <span class="mini-tag ok">
+                    自动识别：{typedKeyStation === "cn" ? "CN · cn-api" : "Global · api"}
+                  </span>
+                )}
+              </div>
               <input
                 type="password"
                 class="text-input"
-                placeholder="粘贴 sk-cn-... 或 sk-...（仅本地 0600 存储，绝不暴露给大模型）"
+                placeholder="粘贴 sk-cn-... 或 sk-...（本地 0600 原子落盘，绝不暴露给 LLM）"
                 value={apiKeyInput}
                 onInput={(e) => setApiKeyInput((e.currentTarget as HTMLInputElement).value)}
               />
@@ -732,14 +1089,14 @@ function StudioApp() {
                 disabled={!apiKeyInput.trim() || busyAction !== null}
                 onClick={handleSaveApiKey}
               >
-                🔒 私密保存并连接
+                🔒 私密保存并自动路由连接
               </button>
             </div>
 
             <div class="dim-block">
               <div class="dim-label">通道二：浏览器一键登录授权（127.0.0.1 临时回调）</div>
               <div style={{ fontSize: "11px", color: "var(--text-muted)" }}>
-                自动开启一次性随机 State 防伪回调监听，在官网点击确认后自动落盘专用 Key。
+                开启一次性随机 State 防重放回调监听，官网确认后自动落盘专用 Key。
               </div>
               <button
                 class="btn-ai-chat"
@@ -753,21 +1110,197 @@ function StudioApp() {
             </div>
 
             {snapshot?.auth?.authenticated && (
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11px" }}>
-                <span style={{ color: "var(--accent-green)" }}>
-                  当前已连接：{snapshot.auth.key_masked}
-                </span>
+              <div class="dim-block">
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                  <span style={{ color: "var(--accent-green)", fontSize: "11.5px", fontWeight: 600 }}>
+                    ✓ 已连接 {snapshot.auth.station_short || snapshot.auth.station} · {snapshot.auth.key_masked}
+                  </span>
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <button
+                      class="btn-icon"
+                      disabled={busyAction !== null}
+                      onClick={handleTestConnectivity}
+                    >
+                      {busyAction === "test_conn" ? "⏳ 测试中..." : "⚡ 测试连通性"}
+                    </button>
+                    <button
+                      class="link-btn"
+                      style={{ color: "#f87171" }}
+                      onClick={async () => {
+                        const res = await callTool("app_logout", { station: stationChoice });
+                        if (res?.snapshot) applySnapshot(res.snapshot as StudioSnapshot);
+                        setConnResult(null);
+                        notify("已退出当前站点登录");
+                      }}
+                    >
+                      退出
+                    </button>
+                  </div>
+                </div>
+                {connResult && (
+                  <div class="conn-badge ok tabular-num">
+                    ✓ 连通正常 · 延迟 {connResult.latency_ms}ms · 可用余额{" "}
+                    {connResult.currency === "USD" ? "$" : "¥"}
+                    {connResult.available_balance.toFixed(2)} · 可用模型 {connResult.models_count} 个
+                  </div>
+                )}
+                {connError && <div class="conn-badge err">✕ {connError}</div>}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Doctor Diagnostics Modal */}
+      {showDoctorModal && (
+        <div class="modal-backdrop" onClick={() => setShowDoctorModal(false)}>
+          <div class="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
+            <div class="modal-title">
+              <span>🩺 AVT Studio 全链路环境体检（avt_doctor）</span>
+              <button class="btn-icon" onClick={() => setShowDoctorModal(false)}>✕</button>
+            </div>
+
+            {doctorReport ? (
+              <>
+                <div class="doctor-summary-bar">
+                  <span class={`doc-pill ${doctorReport.overall_status}`}>
+                    {doctorReport.overall_status === "healthy"
+                      ? "✓ 全部核心引擎健康就绪"
+                      : doctorReport.overall_status === "degraded"
+                      ? "⚠ 可运行（含优化建议）"
+                      : "✕ 发现阻塞项，请按提示修复"}
+                  </span>
+                  <span class="tabular-num" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+                    通过 {doctorReport.passed} · 提醒 {doctorReport.warnings} · 失败 {doctorReport.failed}
+                  </span>
+                </div>
+
+                <div class="doctor-list">
+                  {doctorReport.checks.map((chk) => (
+                    <div key={chk.id} class={`doctor-row ${chk.status}`}>
+                      <span class={`doc-dot ${chk.status}`}>
+                        {chk.status === "pass" ? "✓" : chk.status === "warn" ? "!" : "✕"}
+                      </span>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div class="doc-name">{chk.name}</div>
+                        <div class="doc-detail">{chk.detail}</div>
+                        {chk.fix_hint && <div class="doc-hint">修复建议：{chk.fix_hint}</div>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div style={{ padding: "24px", textAlign: "center", color: "var(--text-muted)" }}>
+                ⏳ 正在执行 FFmpeg / 字体 / 磁盘 / 网关连通性体检...
+              </div>
+            )}
+
+            <div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
+              <button
+                class="btn-icon"
+                disabled={busyAction !== null}
+                onClick={() => handleRunDoctor(true)}
+              >
+                🧹 一键清理残留 .tmp 文件
+              </button>
+              <div style={{ display: "flex", gap: "8px" }}>
                 <button
-                  class="link-btn"
-                  style={{ color: "#f87171" }}
-                  onClick={async () => {
-                    const res = await callTool("app_logout", { station: stationChoice });
-                    if (res?.snapshot) applySnapshot(res.snapshot as StudioSnapshot);
-                    notify("已退出当前站点登录");
-                  }}
+                  class="btn-icon"
+                  disabled={busyAction !== null}
+                  onClick={() => handleRunDoctor(false)}
                 >
-                  退出登录
+                  ↻ 重新体检
                 </button>
+                <button class="btn-export" onClick={() => setShowDoctorModal(false)}>
+                  完成
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cost Ledger Modal */}
+      {showLedgerModal && (
+        <div class="modal-backdrop" onClick={() => setShowLedgerModal(false)}>
+          <div class="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
+            <div class="modal-title">
+              <span>💰 全工程成本账本（Cost Ledger）</span>
+              <button class="btn-icon" onClick={() => setShowLedgerModal(false)}>✕</button>
+            </div>
+
+            {ledger ? (
+              <>
+                <div class="ledger-kpis">
+                  <div class="kpi-box">
+                    <div class="kpi-label">累计真实扣费</div>
+                    <div class="kpi-val tabular-num">
+                      {ledger.currency_symbol}{ledger.total_charged.toFixed(2)}
+                    </div>
+                  </div>
+                  <div class="kpi-box">
+                    <div class="kpi-label">480p 样片试拍</div>
+                    <div class="kpi-val tabular-num">
+                      {ledger.currency_symbol}{ledger.draft_charged.toFixed(2)}
+                    </div>
+                  </div>
+                  <div class="kpi-box">
+                    <div class="kpi-label">1080p 成片直升</div>
+                    <div class="kpi-val tabular-num">
+                      {ledger.currency_symbol}{ledger.final_hd_charged.toFixed(2)}
+                    </div>
+                  </div>
+                  <div class="kpi-box">
+                    <div class="kpi-label">$0 动效/预演</div>
+                    <div class="kpi-val tabular-num" style={{ color: "var(--accent-green)" }}>
+                      {ledger.free_motion_renders + ledger.simulated_dry_runs} 次
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ledger-table-wrap">
+                  <table class="ledger-table">
+                    <thead>
+                      <tr>
+                        <th>时间</th>
+                        <th>镜头</th>
+                        <th>模型 / 类型</th>
+                        <th>规格</th>
+                        <th style={{ textAlign: "right" }}>费用</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ledger.entries.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} style={{ textAlign: "center", color: "var(--text-muted)", padding: "18px" }}>
+                            暂无调用记录。运行 $0 预演或镜头拍摄后自动记账。
+                          </td>
+                        </tr>
+                      ) : (
+                        [...ledger.entries].reverse().map((row) => (
+                          <tr key={row.entry_id}>
+                            <td class="tabular-num">{row.timestamp.slice(11, 19)}</td>
+                            <td>{row.shot_id ? `${row.shot_id}${row.take_number ? ` #${row.take_number}` : ""}` : "工程级"}</td>
+                            <td>
+                              {row.model}
+                              {row.simulated && <span class="mini-tag purple" style={{ marginLeft: "4px" }}>模拟</span>}
+                              {row.is_draft && <span class="mini-tag orange" style={{ marginLeft: "4px" }}>样片</span>}
+                            </td>
+                            <td>{row.resolution || "-"}</td>
+                            <td class="tabular-num" style={{ textAlign: "right", fontWeight: 700 }}>
+                              {row.amount === 0 ? "¥0.00" : `${ledger.currency_symbol}${row.amount.toFixed(2)}`}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <div style={{ padding: "20px", textAlign: "center", color: "var(--text-muted)" }}>
+                请先打开或创建一个视频工程以查看成本账本。
               </div>
             )}
           </div>
@@ -824,7 +1357,7 @@ function StudioApp() {
         </div>
       )}
 
-      {toast && <div class="toast-banner">{toast}</div>}
+      {toast && <div class={`toast-banner ${toast.tone}`}>{toast.msg}</div>}
     </div>
   );
 }

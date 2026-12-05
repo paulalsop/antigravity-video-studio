@@ -17,6 +17,10 @@ for arg in "$@"; do
       echo "  and installs the plugin to ~/.gemini/config/plugins/avt."
       exit 0
       ;;
+    *)
+      echo "ERROR: Unknown option '${arg}'. Use --symlink, --copy, or --help." >&2
+      exit 1
+      ;;
   esac
 done
 
@@ -26,8 +30,12 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
-  echo "ERROR: 'node' and 'npm' are required to build the Studio UI." >&2
+  echo "ERROR: 'node' (>=20) and 'npm' are required to build the Studio UI." >&2
   exit 1
+fi
+NODE_MAJOR="$(node -p "parseInt(process.versions.node.split('.')[0], 10)" 2>/dev/null || echo 0)"
+if [[ "${NODE_MAJOR}" -lt 20 ]]; then
+  echo "WARNING: Node.js >= 20 is recommended (found v$(node -v))." >&2
 fi
 if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
   echo "WARNING: 'ffmpeg' / 'ffprobe' not found. Motion card rendering and video mastering require FFmpeg." >&2
@@ -40,8 +48,13 @@ echo "==> [2/5] Building Commercial Studio UI (ui/dist/app.html)..."
 (
   cd "${SCRIPT_DIR}/ui"
   npm install --no-audit --no-fund
+  npm run typecheck
   npm run build
 )
+if [[ ! -f "${SCRIPT_DIR}/ui/dist/app.html" ]]; then
+  echo "ERROR: Expected UI bundle '${SCRIPT_DIR}/ui/dist/app.html' was not created." >&2
+  exit 1
+fi
 
 echo "==> [3/5] Syncing Python MCP Server environment via uv..."
 (
@@ -61,14 +74,21 @@ if [[ "${MODE}" == "symlink" ]]; then
 else
   rm -rf "${PLUGIN_TARGET}"
   mkdir -p "${PLUGIN_TARGET}"
+  # Exclude server/.venv when copying because virtualenv shebangs embed absolute source paths!
   rsync -a \
     --exclude ".git" \
     --exclude "ui/node_modules" \
+    --exclude "server/.venv" \
     --exclude "avt-projects" \
     --exclude "docs/*.pdf" \
     --exclude "**/__pycache__" \
     --exclude ".pytest_cache" \
     "${SCRIPT_DIR}/" "${PLUGIN_TARGET}/"
+  echo "    Rebuilding isolated Python virtualenv in copied target..."
+  (
+    cd "${PLUGIN_TARGET}/server"
+    uv sync
+  )
 fi
 
 echo "==> [5/5] Refreshing Antigravity MCP servers (best-effort)..."
@@ -80,4 +100,4 @@ echo ""
 echo "Antigravity Video Studio (avt) installed successfully!"
 echo "  Plugin path : ${PLUGIN_TARGET}"
 echo "  UI bundle   : ${SCRIPT_DIR}/ui/dist/app.html"
-echo "  Next step   : Open Antigravity and use /avt or open the Antigravity Video Studio pane."
+echo "  Next step   : Open Antigravity and use /avt or run avt_doctor to verify your studio."

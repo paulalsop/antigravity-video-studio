@@ -11,7 +11,8 @@
 <p align="center">
   <a href="#中文文档">中文文档</a> ·
   <a href="#english-documentation">English Documentation</a> ·
-  <a href="docs/implementation_plan.md">Architecture Plan</a> ·
+  <a href="docs/DEEP_AUDIT_REPORT.md">Deep Audit Report</a> ·
+  <a href="docs/AITOKEN_API_UPGRADE_SPEC.md">aitoken API Upgrade Spec</a> ·
   <a href="LICENSE">MIT License</a>
 </p>
 
@@ -35,14 +36,16 @@
   2. **商品、带货与信息流广告**：真实商品图锚定 + `9:16` 抖音/小红书安全框可视化检查 + 480p 样片先验 + 卖点胶囊卡与价格 CTA 卡。
   3. **游戏 CG 与过场动画**：`21:9` 电影宽银幕 + 跨镜头 `last_frame_url` 尾帧无缝续接 + 电影黑边烫金章节字卡。
 - **双站自动路由 & 全链路密钥脱敏**：自动识别 `sk-cn-`（国内站 CNY）与 `sk-`（国际站 USD），本地 `0600` 权限存储，内置 `127.0.0.1` 随机 `state` 防伪一键回调接收器，日志与模型上下文全程脱敏绝不泄漏明文密钥。
-- **防抽卡 & 预算护栏**：
+- **防抽卡、$0 预演与预算护栏**：
+  - **`$0` Animatic 零成本粗剪预演（`avt_preview_animatic`）**：调用付费模型前，用纯代码动态分镜卡 + 已上传参考帧（Ken Burns 动效）+ 字幕 + BGM 秒级合成 `$0.00` 预演片先审节奏再花钱；
+  - **开拍前自动校验器（`avt_validate_storyboard`）** 与 **一键环境体检（`avt_doctor`）**：提前拦截时长越界、参考音频缺视觉锚点、画幅失配与超预算风险，全链路结构化自愈错误让 AI 1 轮自动纠错；
   - `SHA256 -> asset_id` 本地去重缓存，同一张定妆图/商品图跨 80 个镜头只上传一次；
-  - Seedance 2.5 首帧自动安全裁切（支持「居中智能裁切」与「毛玻璃留白填充」）并自动设置 `ratio="adaptive"`；
-  - `min_balance_floor` 账户保底余额水位、单工程预算上限、多章节首章试拍门禁；
-  - 单镜重拍自动留存 **Takes 多版本抽卡历史**，随时切回任意 Take 或一键原种子直升 `1080p`。
-- **6 套纯代码 60fps 高清动效模板（¥0.00 免费、零错别字）**：基于 Pillow + FFmpeg 管道实时渲染 `formula_steps`、`concept_diagram`、`quiz_recap`、`spec_callout`、`price_cta`、`cinematic_title`，自动适配 macOS PingFang SC / Hiragino Sans GB 中文字体。
-- **商业级三栏可视化导演工作台（Preact + `@modelcontextprotocol/ext-apps`）**：暗黑流光 / 亮色高雅白双主题切换，自适应 `global` 宽屏三栏、`aux_pane` 窄屏伴随栏与 `inline` 成片卡；后台由 `127.0.0.1` 随机令牌 `media_daemon` 提供 **HTTP 206 Range 百兆成片拖动秒播**、Multipart 拖拽直传、Finder 定位与跨项目常驻 IP 资产库。
-- **FFmpeg 专业母带与三规格交付**：自动规格归一化、BGM 人声闪避、EBU R128 响度均衡、精准 ASS 中文字幕压制（含 9:16 抖音安全区避让）+ 独立 `.srt` 字幕 + 分章节独立视频包，所有成片自动双落盘永久防过期。
+  - Seedance 2.5 首帧自动安全裁切（工作台支持「居中智能裁切 vs 毛玻璃填充」并排对比）并自动设置 `ratio="adaptive"`；
+  - `min_balance_floor` 账户保底余额水位、单工程预算上限、多章节首章试拍门禁、**全工程成本账本（Cost Ledger）**；
+  - 单镜重拍自动留存 **Takes 多版本抽卡历史**，支持星标锁定、并排对比、一键提取尾帧续接下一镜与原种子直升 `1080p`。
+- **7 套纯代码 60fps 高清动效模板（¥0.00 免费、零错别字）**：基于 Pillow + FFmpeg 管道实时渲染 `formula_steps`、`concept_diagram`、`quiz_recap`、`spec_callout`、`price_cta`、`cinematic_title` 与 `animatic_card`，支持中英文混排防拆词换行与跨平台中文字体自动探测。
+- **商业级三栏可视化导演工作台（Preact + `@modelcontextprotocol/ext-apps`）**：暗黑流光 / 亮色高雅白双主题切换，自适应 `global` 宽屏三栏、`aux_pane` 窄屏伴随栏与 `inline` 成片卡；支持拖拽/上下移重排镜头、多平台安全区辅助线、一键抽高清封面、键盘快捷键（`Space`/`←`/`→`/`G`）、Doctor 体检与账本弹窗；后台由 `127.0.0.1` 随机会话令牌 `media_daemon` 提供 **HTTP 206 Range 百兆成片拖动秒播**、带进度条拖拽直传与常驻 IP 资产库。
+- **FFmpeg 专业母带与多平台一键交付**：自动规格/VFR/SAR/无音轨静音补全归一化、BGM 人声闪避、EBU R128 响度均衡、长字幕自动分页与 ASS 压制 + 外挂 `.srt` & `.vtt` 双字幕 + 自动高清封面 `cover.jpg` + 四大平台一键预设（`douyin_9x16` / `bilibili_16x9` / `cinema_21x9` / `square_1x1`），所有成片原子落盘永久防过期。
 - **可选 `/colab-gpu` 零样本语音克隆联动**：需要克隆本人/老师专属音色或 45 分钟长课锁死统一音色时，一键生成 CosyVoice 2 / IndexTTS-2 批量合成脚本（自动复用现成 GPU 或按 `T4 -> L4 -> A100 -> G4` 回退）并回传绑定工程。
 
 ### 系统架构
@@ -127,8 +130,8 @@ uv run pytest -v
   - **Game CG & Cutscenes**: `21:9` widescreen letterboxing, seamless shot-to-shot `last_frame_url` chaining, and clean master + `.srt` output ready for Unity/Unreal Engine.
 - **Dual-Station Routing & Strict Secret Redaction**: Auto-routes `sk-cn-*` to `cn-api.aitoken.tools/v1` and `sk-*` to `api.aitoken.tools/v1`, stores credentials with `0600` permissions, supports a `127.0.0.1` loopback `/cli-auth` callback receiver with CSRF `state` verification and TTL expiry, and scrubs all secrets from logs and tool responses.
 - **Zero-Waste Production Engine**: `Project -> Chapter[] -> Shot[]` resumable state machine, deterministic `Idempotency-Key`, `SHA256 -> asset_id` deduplication cache, preserved multi-version **Takes** history, account balance floor & single-project budget cap, and mandatory Chapter-1 pilot gate for long courses.
-- **Commercial 3-Column Studio UI**: Built with **Preact + `@modelcontextprotocol/ext-apps` + `esbuild`** (~75 KB single-file `ui/dist/app.html`), Dark Cinema & Light Studio themes, HTTP 206 Range streaming via `127.0.0.1` token-gated `media_daemon`, 5D structured prompt inspector with Audio-Visual-Subtitle sync, and persistent cross-project Global IP Asset Library.
-- **FFmpeg Mastering Pipeline**: Mixed-FPS normalization, BGM voice ducking, EBU R128 loudness normalization, high-contrast ASS CJK subtitles + external `.srt`, MP4 chapter bookmarks, chapter-level incremental caching, and 3-package commercial export.
+- **Commercial 3-Column Studio UI**: Built with **Preact + `@modelcontextprotocol/ext-apps` + `esbuild`** (~785 KB single-file `ui/dist/app.html`, well under the 10 MiB limit), Dark Cinema & Light Studio themes, HTTP 206 Range streaming via `127.0.0.1` token-gated `media_daemon`, drag-reorder timeline, Take star-locking & side-by-side comparison, multi-platform safe-zone guides, `avt_doctor` diagnostics, Cost Ledger modal, 5D structured prompt inspector, and persistent Global IP Asset Library.
+- **FFmpeg Mastering & Multi-Platform Delivery**: VFR/SAR/audio-less clip normalization (`anullsrc`), BGM voice ducking, EBU R128 loudness normalization, auto-paginated CJK subtitles + external `.srt` & `.vtt`, auto HD `cover.jpg`, `$0` Animatic rough-cut preview, MP4 chapter bookmarks, and 1-click platform presets (`douyin_9x16`, `bilibili_16x9`, `cinema_21x9`, `square_1x1`).
 
 ### Repository Layout
 

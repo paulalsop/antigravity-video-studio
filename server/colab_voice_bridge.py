@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from errors import atomic_write_json, atomic_write_text
+
 DEFAULT_COLAB_FALLBACK_GPUS = ["T4", "L4", "A100", "G4"]
 
 
@@ -56,8 +58,8 @@ def build_colab_voice_bundle(
         out.mkdir(parents=True, exist_ok=True)
         manifest_path = out / "voice_manifest.json"
         script_path = out / "run_avt_voice_clone.py"
-        manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
-        script_path.write_text(script_code, encoding="utf-8")
+        atomic_write_json(manifest_path, manifest)
+        atomic_write_text(script_path, script_code)
         saved_files = {
             "manifest_path": str(manifest_path),
             "script_path": str(script_path),
@@ -71,7 +73,7 @@ def build_colab_voice_bundle(
             f"2. If no GPU is running, call colab_start_gpu with fallback_accelerators={DEFAULT_COLAB_FALLBACK_GPUS}.",
             "3. Upload voice_manifest.json, run_avt_voice_clone.py, and the 5-10s reference audio via colab_files.",
             "4. Run python3 run_avt_voice_clone.py --manifest voice_manifest.json --out_dir ./voice_outputs via colab_bg_start.",
-            "5. Download ./voice_outputs (per-shot .wav + voice_result_manifest.json) back to the project's assets/voice/ directory and bind via avt_bind_cloned_voices.",
+            "5. Download ./voice_outputs (per-shot .wav + voice_result_manifest.json) back to the project's assets/voice/ directory and bind via avt_colab_voice_script(bind_manifest_path=...).",
         ],
         "fallback_accelerators": DEFAULT_COLAB_FALLBACK_GPUS,
         "manifest": manifest,
@@ -156,7 +158,6 @@ def synthesize_batch(manifest_path: Path, out_dir: Path) -> Path:
                 "text": item["text"],
             }})
     else:
-        # IndexTTS-2 batch inference path
         from indextts.infer_v2 import IndexTTS2
         tts = IndexTTS2(
             cfg_path=str(CACHE_ROOT / "IndexTTS-2" / "config.yaml"),
@@ -205,8 +206,10 @@ def bind_voice_results_to_project(
 ) -> dict[str, Any]:
     """Bind downloaded Colab voice WAV outputs back to matching shots in project dict."""
     mpath = Path(voice_result_manifest_path)
+    if not mpath.exists():
+        raise FileNotFoundError(f"Voice result manifest not found: {mpath}")
     data = json.loads(mpath.read_text(encoding="utf-8"))
-    base_dir = mpath.parent
+    base_dir = mpath.parent.resolve()
     by_shot = {str(t["shot_id"]): t for t in data.get("tracks") or [] if t.get("shot_id")}
 
     bound_count = 0
@@ -214,7 +217,9 @@ def bind_voice_results_to_project(
         for sh in ch.get("shots") or []:
             hit = by_shot.get(str(sh.get("shot_id")))
             if hit:
-                wav_path = (base_dir / hit["audio_file"]).resolve()
+                wav_path = (base_dir / Path(str(hit["audio_file"])).name).resolve()
+                if not wav_path.is_relative_to(base_dir):
+                    continue
                 sh["external_audio_path"] = str(wav_path)
                 if hit.get("duration_seconds"):
                     sh["external_audio_duration"] = float(hit["duration_seconds"])

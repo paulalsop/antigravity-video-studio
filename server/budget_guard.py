@@ -1,4 +1,4 @@
-"""Budget guardrails, accurate cost estimation, and pilot-chapter safety gates."""
+"""Budget guardrails, accurate cost estimation, cost ledger summarization, and pilot-chapter safety gates."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from redaction import make_private, private_opener
+from errors import atomic_write_json
 
 logger = logging.getLogger("avt.budget")
 
@@ -85,7 +85,6 @@ def _lookup_rate_per_second(
     eff_res = "480p" if draft else (resolution or "720p").lower()
     m_low = (model or "seedance-2.5").lower()
 
-    # Check dynamic catalog first (never hardcode when live pricing is available).
     if models_catalog:
         for item in models_catalog:
             if str(item.get("id", "")).lower() == m_low:
@@ -117,8 +116,61 @@ def _lookup_rate_per_second(
     return rate_cny
 
 
+def summarize_cost_ledger(project: dict[str, Any], *, currency: str = "CNY") -> dict[str, Any]:
+    """Summarize the project's full itemized Cost Ledger (real vs draft vs free/simulated)."""
+    entries = list(project.get("cost_ledger") or [])
+    symbol = "$" if currency.upper() == "USD" else "¥"
+    total_real = 0.0
+    total_draft = 0.0
+    total_final = 0.0
+    total_image = 0.0
+    simulated_count = 0
+    free_motion_count = 0
+    by_model: dict[str, float] = {}
+    by_shot: dict[str, float] = {}
+
+    for e in entries:
+        amt = float(e.get("amount") or 0.0)
+        is_sim = bool(e.get("simulated", False))
+        op = str(e.get("operation") or "ai_video")
+        if is_sim:
+            simulated_count += 1
+            continue
+        if op == "motion_card":
+            free_motion_count += 1
+        total_real += amt
+        if op == "image_anchor":
+            total_image += amt
+        elif e.get("is_draft"):
+            total_draft += amt
+        else:
+            total_final += amt
+
+        m = str(e.get("model") or op)
+        by_model[m] = round(by_model.get(m, 0.0) + amt, 4)
+        sid = str(e.get("shot_id") or "")
+        if sid:
+            by_shot[sid] = round(by_shot.get(sid, 0.0) + amt, 4)
+
+    return {
+        "currency": currency.upper(),
+        "currency_symbol": symbol,
+        "entry_count": len(entries),
+        "total_charged": round(total_real, 4),
+        "draft_charged": round(total_draft, 4),
+        "final_hd_charged": round(total_final, 4),
+        "image_anchor_charged": round(total_image, 4),
+        "free_motion_renders": free_motion_count,
+        "simulated_dry_runs": simulated_count,
+        "by_model": by_model,
+        "by_shot": by_shot,
+        "budget_limit": project.get("budget_limit"),
+        "entries": entries,
+    }
+
+
 class BudgetGuardManager:
-    """Manages persistent budget guardrails, project cost forecasts, and pre-flight checks."""
+    """Manages persistent atomic budget guardrails, project cost forecasts, and pre-flight checks."""
 
     def __init__(self, data_dir: Path) -> None:
         self.data_dir = Path(data_dir)
@@ -136,10 +188,7 @@ class BudgetGuardManager:
         return BudgetGuardConfig()
 
     def _save(self) -> None:
-        raw = json.dumps(self._config.to_dict(), indent=2, ensure_ascii=False)
-        with open(self.config_path, "w", encoding="utf-8", opener=private_opener) as f:
-            f.write(raw)
-        make_private(self.config_path)
+        atomic_write_json(self.config_path, self._config.to_dict(), private=True)
 
     def get_config(self) -> BudgetGuardConfig:
         with self._lock:
@@ -307,6 +356,7 @@ class BudgetGuardManager:
                 "high": round(total_hd, 2),
             },
             "project_budget_limit": round(float(project_budget), 2),
+            "min_balance_floor": cfg.floor_for_currency(currency),
             "exceeds_project_budget": total_configured > float(project_budget),
             "recommend_pilot_first": needs_pilot,
             "first_chapter_estimate": chapters_out[0]["estimated_cost"] if chapters_out else 0.0,

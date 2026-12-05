@@ -1,8 +1,9 @@
-"""Dual-station credential store (aitoken.tools / cn.aitoken.tools) and loopback OAuth callback."""
+"""Dual-station credential store (aitoken.tools / cn.aitoken.tools) and hardened loopback OAuth callback."""
 
 from __future__ import annotations
 
 import hmac
+import html as html_lib
 import json
 import logging
 import os
@@ -15,15 +16,35 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from redaction import make_private, mask_api_key, private_opener, redact_text
+from errors import atomic_write_json
+from redaction import make_private, mask_api_key, redact_text
 
 logger = logging.getLogger("avt.auth")
+
+ALLOWED_CALLBACK_ORIGINS = frozenset(
+    {
+        "https://aitoken.tools",
+        "https://cn.aitoken.tools",
+        "https://www.aitoken.tools",
+    }
+)
+
+
+def _is_allowed_callback_origin(origin: str | None) -> bool:
+    if not origin:
+        return False
+    cleaned = origin.strip().rstrip("/")
+    if cleaned in ALLOWED_CALLBACK_ORIGINS:
+        return True
+    parsed = urlparse(cleaned)
+    return parsed.scheme in ("http", "https") and parsed.hostname in ("127.0.0.1", "localhost")
 
 
 @dataclass(frozen=True)
 class StationSpec:
     id: str
     label: str
+    short_label: str
     web_base: str
     api_base: str
     currency: str
@@ -34,6 +55,7 @@ STATIONS: dict[str, StationSpec] = {
     "cn": StationSpec(
         id="cn",
         label="国内站 cn.aitoken.tools",
+        short_label="CN · cn-api",
         web_base="https://cn.aitoken.tools",
         api_base="https://cn-api.aitoken.tools/v1",
         currency="CNY",
@@ -42,6 +64,7 @@ STATIONS: dict[str, StationSpec] = {
     "global": StationSpec(
         id="global",
         label="国际站 aitoken.tools",
+        short_label="Global · api",
         web_base="https://aitoken.tools",
         api_base="https://api.aitoken.tools/v1",
         currency="USD",
@@ -67,6 +90,7 @@ def resolve_station_spec(station: str, api_base_override: str | None = None) -> 
     return StationSpec(
         id=base_spec.id,
         label=base_spec.label,
+        short_label=base_spec.short_label,
         web_base=base_spec.web_base,
         api_base=effective_api,
         currency=base_spec.currency,
@@ -75,7 +99,7 @@ def resolve_station_spec(station: str, api_base_override: str | None = None) -> 
 
 
 class AuthStore:
-    """Stores per-station API keys privately (0600) under ${PLUGIN_DATA}/credentials.json."""
+    """Stores per-station API keys privately (0600, atomic os.replace) under ${PLUGIN_DATA}/credentials.json."""
 
     def __init__(self, data_dir: Path) -> None:
         self.data_dir = Path(data_dir)
@@ -83,6 +107,8 @@ class AuthStore:
         self.credentials_path = self.data_dir / "credentials.json"
         self._lock = threading.RLock()
         self._data: dict[str, Any] = self._load()
+        if self.credentials_path.exists():
+            make_private(self.credentials_path)
 
     def _load(self) -> dict[str, Any]:
         default_data: dict[str, Any] = {
@@ -104,10 +130,7 @@ class AuthStore:
         return default_data
 
     def _save(self) -> None:
-        payload = json.dumps(self._data, indent=2, ensure_ascii=False)
-        with open(self.credentials_path, "w", encoding="utf-8", opener=private_opener) as f:
-            f.write(payload)
-        make_private(self.credentials_path)
+        atomic_write_json(self.credentials_path, self._data, private=True)
 
     def save_api_key(
         self,
@@ -118,8 +141,8 @@ class AuthStore:
         source: str = "manual",
     ) -> dict[str, Any]:
         cleaned = (api_key or "").strip()
-        if not cleaned or len(cleaned) < 8:
-            raise ValueError("API Key 格式无效，长度过短。")
+        if not cleaned or len(cleaned) < 8 or any(c.isspace() for c in cleaned):
+            raise ValueError("API Key 格式无效（长度过短或包含非法空白字符），请检查 sk-cn-... 或 sk-... 密钥。")
         target_station = station if station in STATIONS else detect_station_from_key(cleaned)
         with self._lock:
             stations = self._data.setdefault("stations", {})
@@ -194,6 +217,7 @@ class AuthStore:
                 configured[sid] = {
                     "station": sid,
                     "label": st.label,
+                    "short_label": st.short_label,
                     "authenticated": bool(k),
                     "key_masked": mask_api_key(k) if k else "",
                     "currency": st.currency,
@@ -205,6 +229,7 @@ class AuthStore:
                 "authenticated": bool(raw_key),
                 "station": active_sid,
                 "station_label": spec.label,
+                "station_short": spec.short_label,
                 "web_base": spec.web_base,
                 "api_base": spec.api_base,
                 "currency": spec.currency,
@@ -225,6 +250,7 @@ class LoopbackAuthSession:
     created_at: float
     expires_at: float
     status: str = "pending"  # pending | completed | expired | error
+    consumed: bool = False
     error: str | None = None
     _server: HTTPServer | None = None
     _thread: threading.Thread | None = None
@@ -260,7 +286,7 @@ class LoopbackAuthSession:
 
 
 class BrowserAuthManager:
-    """Manages ephemeral 127.0.0.1 callback receivers for one-click /cli-auth web login."""
+    """Manages ephemeral 127.0.0.1 callback receivers for one-click /cli-auth web login with anti-replay & CSRF."""
 
     def __init__(self, auth_store: AuthStore, default_ttl_seconds: int = 600) -> None:
         self.auth_store = auth_store
@@ -293,79 +319,112 @@ class BrowserAuthManager:
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
                 logger.debug("Loopback auth callback: %s", redact_text(format % args))
 
+            def _security_and_cors_headers(self) -> None:
+                origin = self.headers.get("Origin")
+                if _is_allowed_callback_origin(origin):
+                    self.send_header("Access-Control-Allow-Origin", origin.strip())
+                    self.send_header("Vary", "Origin")
+                    self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
+                    self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "DENY")
+
             def _send_html(self, status_code: int, title: str, body: str) -> None:
-                html = (
+                safe_title = html_lib.escape(title)
+                safe_body = html_lib.escape(body)
+                html_doc = (
                     "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'/>"
-                    f"<title>{title}</title>"
+                    f"<title>{safe_title}</title>"
                     "<style>body{font-family:-apple-system,sans-serif;background:#0b0d13;color:#f4f4f5;"
                     "display:grid;place-items:center;height:100vh;margin:0}.card{background:#141824;"
                     "border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:28px 34px;max-width:440px;"
                     "text-align:center}h2{margin:0 0 10px;font-size:18px}p{color:#a1a1aa;font-size:13.5px;line-height:1.6}</style>"
-                    f"</head><body><div class='card'><h2>{title}</h2><p>{body}</p></div></body></html>"
+                    "<script>try{if(window.location.search){window.history.replaceState({},document.title,window.location.pathname);}}catch(e){}</script>"
+                    f"</head><body><div class='card'><h2>{safe_title}</h2><p>{safe_body}</p></div></body></html>"
                 ).encode("utf-8")
                 self.send_response(status_code)
+                self._security_and_cors_headers()
+                self.send_header(
+                    "Content-Security-Policy",
+                    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'",
+                )
                 self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(html)))
-                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(html_doc)))
                 self.end_headers()
-                self.wfile.write(html)
+                self.wfile.write(html_doc)
 
             def _send_json(self, status_code: int, payload: dict[str, Any]) -> None:
                 data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 self.send_response(status_code)
+                self._security_and_cors_headers()
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(data)))
-                self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(data)
 
+            def do_OPTIONS(self) -> None:  # noqa: N802
+                self.send_response(204)
+                self._security_and_cors_headers()
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
             def _handle_callback(self, params: dict[str, str], wants_json: bool) -> None:
-                sess = session_holder.get("session")
-                if sess is None:
-                    self._send_json(500, {"ok": False, "error": "session_unavailable"})
-                    return
-                if time.time() > sess.expires_at or sess.status == "expired":
-                    sess.status = "expired"
-                    if wants_json:
-                        self._send_json(410, {"ok": False, "error": "session_expired"})
-                    else:
-                        self._send_html(410, "授权已超时", "本次授权链接已过期，请回到 Antigravity Video Studio 重新点击一键登录。")
-                    return
+                with manager._lock:
+                    sess = session_holder.get("session")
+                    if sess is None:
+                        self._send_json(500, {"ok": False, "error": "session_unavailable"})
+                        return
+                    if sess.consumed or sess.status == "completed":
+                        if wants_json:
+                            self._send_json(409, {"ok": False, "error": "session_already_consumed"})
+                        else:
+                            self._send_html(409, "授权令牌已使用", "该一次性授权回调已被消费，请勿重复提交。")
+                        return
+                    if time.time() > sess.expires_at or sess.status == "expired":
+                        sess.status = "expired"
+                        if wants_json:
+                            self._send_json(410, {"ok": False, "error": "session_expired"})
+                        else:
+                            self._send_html(410, "授权已超时", "本次授权链接已过期，请回到 Antigravity Video Studio 重新点击一键登录。")
+                        return
 
-                got_state = params.get("state", "")
-                if not got_state or not hmac.compare_digest(got_state, sess.state):
-                    sess.error = "invalid_state"
-                    if wants_json:
-                        self._send_json(403, {"ok": False, "error": "invalid_state"})
-                    else:
-                        self._send_html(403, "安全校验失败", "State 防伪令牌不匹配，已拒绝本次回调。")
-                    return
+                    got_state = params.get("state", "")
+                    if not got_state or not hmac.compare_digest(got_state, sess.state):
+                        sess.error = "invalid_state"
+                        if wants_json:
+                            self._send_json(403, {"ok": False, "error": "invalid_state"})
+                        else:
+                            self._send_html(403, "安全校验失败", "State 防伪令牌不匹配，已拒绝本次回调。")
+                        return
 
-                api_key = (params.get("api_key") or params.get("secret") or "").strip()
-                cb_station = params.get("station")
-                if not api_key:
-                    sess.status = "error"
-                    sess.error = "missing_api_key"
-                    if wants_json:
-                        self._send_json(400, {"ok": False, "error": "missing_api_key"})
-                    else:
-                        self._send_html(400, "缺少 API Key", "回调中未包含有效密钥，请重试。")
-                    return
+                    api_key = (params.get("api_key") or params.get("secret") or "").strip()
+                    cb_station = params.get("station")
+                    if not api_key:
+                        sess.status = "error"
+                        sess.error = "missing_api_key"
+                        if wants_json:
+                            self._send_json(400, {"ok": False, "error": "missing_api_key"})
+                        else:
+                            self._send_html(400, "缺少 API Key", "回调中未包含有效密钥，请重试。")
+                        return
 
-                try:
-                    eff_station = cb_station if cb_station in STATIONS else detect_station_from_key(api_key)
-                    auth_store.save_api_key(api_key, station=eff_station, source="browser_callback")
-                    sess.station = eff_station
-                    sess.status = "completed"
-                    sess.error = None
-                except Exception as exc:
-                    sess.status = "error"
-                    sess.error = redact_text(str(exc))
-                    if wants_json:
-                        self._send_json(400, {"ok": False, "error": sess.error})
-                    else:
-                        self._send_html(400, "凭证保存失败", sess.error)
-                    return
+                    try:
+                        eff_station = cb_station if cb_station in STATIONS else detect_station_from_key(api_key)
+                        auth_store.save_api_key(api_key, station=eff_station, source="browser_callback")
+                        sess.station = eff_station
+                        sess.status = "completed"
+                        sess.consumed = True
+                        sess.error = None
+                    except Exception as exc:
+                        sess.status = "error"
+                        sess.error = redact_text(str(exc))
+                        if wants_json:
+                            self._send_json(400, {"ok": False, "error": sess.error})
+                        else:
+                            self._send_html(400, "凭证保存失败", sess.error)
+                        return
 
                 if wants_json:
                     self._send_json(200, {"ok": True, "station": sess.station})
@@ -373,7 +432,7 @@ class BrowserAuthManager:
                     self._send_html(
                         200,
                         "Antigravity Video Studio 授权成功",
-                        "您的专用 API Key 已以 0600 本地加密权限保存，现在可以关闭此页面并返回 Antigravity 继续创作。",
+                        "您的专用 API Key 已以 0600 本地权限原子落盘，现在可以关闭此页面并返回 Antigravity 继续创作。",
                     )
                 # Shut down temporary server cleanly on a background thread.
                 threading.Thread(target=manager._finalize_session, args=(sess.session_id,), daemon=True).start()
@@ -383,8 +442,15 @@ class BrowserAuthManager:
                 if parsed.path != "/callback":
                     self._send_json(404, {"ok": False, "error": "not_found"})
                     return
-                length = int(self.headers.get("Content-Length") or "0")
-                raw_body = self.rfile.read(min(length, 65536)).decode("utf-8", errors="replace")
+                try:
+                    length = int(self.headers.get("Content-Length") or "0")
+                except ValueError:
+                    self._send_json(400, {"ok": False, "error": "invalid_content_length"})
+                    return
+                if length < 0 or length > 65536:
+                    self._send_json(413, {"ok": False, "error": "payload_too_large"})
+                    return
+                raw_body = self.rfile.read(length).decode("utf-8", errors="replace")
                 content_type = (self.headers.get("Content-Type") or "").lower()
                 params: dict[str, str] = {}
                 wants_json = "application/json" in content_type or "application/json" in (

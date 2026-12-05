@@ -1,10 +1,13 @@
 import { useEffect, useState } from "preact/hooks";
-import type { Shot, VideoProject } from "../types";
+import type { GuardrailsConfig, QuotaInfo, Shot, VideoProject } from "../types";
 
 interface PromptInspectorProps {
   project: VideoProject;
   shot: Shot | null;
   currencySymbol: string;
+  currency: string;
+  quota: QuotaInfo | null;
+  guardrails: GuardrailsConfig | null;
   busyAction: string | null;
   onSaveShot: (shotId: string, updates: Record<string, unknown>) => Promise<void>;
   onRerollShot: (shotId: string, updates: Record<string, unknown>, draft?: boolean) => Promise<void>;
@@ -24,12 +27,23 @@ const MOTION_TEMPLATES = [
   { id: "spec_callout", label: "商品卖点胶囊飞入" },
   { id: "price_cta", label: "价格对比促销 CTA" },
   { id: "cinematic_title", label: "游戏CG黑幕章节卡" },
+  { id: "animatic_card", label: "$0 分镜预演卡片" },
 ];
+
+const MODEL_RATES_CNY: Record<string, { draft: number; hd720: number; hd1080: number }> = {
+  "seedance-2.5": { draft: 0.025, hd720: 0.072, hd1080: 0.105 },
+  "seedance-2.0": { draft: 0.02, hd720: 0.058, hd1080: 0.085 },
+  "seedance-flash": { draft: 0.015, hd720: 0.036, hd1080: 0.055 },
+  "wan-3.0": { draft: 0.022, hd720: 0.06, hd1080: 0.095 },
+};
 
 export function PromptInspector({
   project,
   shot,
   currencySymbol,
+  currency,
+  quota,
+  guardrails,
   busyAction,
   onSaveShot,
   onRerollShot,
@@ -72,7 +86,7 @@ export function PromptInspector({
       <aside class="col-right">
         <div class="insp-title">🎯 五维提示词与台词精修台</div>
         <div style={{ color: "var(--text-muted)", marginTop: "12px" }}>
-          点击左侧故事板中的任意镜头，即可在此精修视觉锚点、动作演变、风格运镜与音画字联动字幕。
+          点击故事板中的任意镜头，即可在此精修视觉锚点、动作演变、风格运镜与音画字联动字幕。
         </div>
       </aside>
     );
@@ -116,9 +130,28 @@ export function PromptInspector({
   };
 
   const trackStyles = STYLE_PRESETS[project.track] || STYLE_PRESETS.education;
-  const estReroll = shot.kind === "motion_card"
-    ? "免费"
-    : `${currencySymbol}${((draftMode ? 0.025 : 0.072) * (shot.duration || 5)).toFixed(2)}`;
+
+  // Real-time cost estimate vs budget cap & balance floor
+  const rateSpec = MODEL_RATES_CNY[model] || MODEL_RATES_CNY["seedance-2.5"];
+  const rateCny = draftMode ? rateSpec.draft : shot.resolution === "1080p" ? rateSpec.hd1080 : rateSpec.hd720;
+  const effRate = currency === "USD" ? rateCny / 7.0 : rateCny;
+  const nextCostNum = shot.kind === "motion_card" ? 0 : Math.round(effRate * (shot.duration || 5) * 100) / 100;
+  const estReroll = nextCostNum === 0 ? "免费 ¥0.00" : `${currencySymbol}${nextCostNum.toFixed(2)}`;
+
+  const budgetCap =
+    project.budget_limit ||
+    (currency === "USD" ? guardrails?.default_project_budget_usd : guardrails?.default_project_budget_cny) ||
+    20;
+  const projectedSpent = (project.charged_amount || 0) + (project.reserved_amount || 0) + nextCostNum;
+  const exceedsBudget = nextCostNum > 0 && projectedSpent > budgetCap;
+
+  const balanceFloor =
+    currency === "USD" ? guardrails?.min_balance_floor_usd ?? null : guardrails?.min_balance_floor_cny ?? null;
+  const exceedsFloor =
+    nextCostNum > 0 &&
+    quota !== null &&
+    balanceFloor !== null &&
+    quota.available_balance - nextCostNum < balanceFloor;
 
   return (
     <aside class="col-right">
@@ -269,15 +302,15 @@ export function PromptInspector({
           {/* Dimension 4: Synced Dialogue & Subtitles */}
           <div class="dim-block hl-script">
             <div class="dim-label">
-              <span style={{ color: "var(--accent-gold)" }}>4. 口播台词与精准字幕（音画字三合一）</span>
-              <span style={{ color: "var(--accent-green)", fontSize: "10px" }}>✓ 同步配音与ASS</span>
+              <span style={{ color: "var(--accent-gold)" }}>4. 口播台词与精准字幕</span>
+              <span style={{ color: "var(--accent-green)", fontSize: "10px", whiteSpace: "nowrap" }}>✓ 音画字三端同步</span>
             </div>
             <textarea
               class="prompt-textarea"
               rows={2}
               value={dialogue}
               onInput={(e) => setDialogue((e.currentTarget as HTMLTextAreaElement).value)}
-              placeholder="修改此处自动联动更新模型配音台词、Colab克隆脚本与最终ASS/SRT字幕"
+              placeholder="修改此处自动联动更新模型配音台词、Colab克隆脚本与最终ASS/SRT/VTT字幕"
             />
           </div>
 
@@ -327,6 +360,32 @@ export function PromptInspector({
         </>
       )}
 
+      {/* Real-Time Cost Forecast & Budget Guardrail Bar */}
+      <div class={`cost-forecast-bar ${exceedsBudget || exceedsFloor ? "danger" : ""}`}>
+        <div class="cost-forecast-row">
+          <span>本次操作预计</span>
+          <strong class="tabular-num">{estReroll}</strong>
+        </div>
+        <div class="cost-forecast-sub tabular-num">
+          <span>
+            累计预计 {currencySymbol}{projectedSpent.toFixed(2)} / 上限 {currencySymbol}{budgetCap.toFixed(0)}
+          </span>
+          {balanceFloor !== null && (
+            <span>保底水位 {currencySymbol}{balanceFloor.toFixed(0)}</span>
+          )}
+        </div>
+        {exceedsBudget && (
+          <div class="cost-warn-msg">
+            ⚠ 超出工程预算上限！建议勾选「480p样片」或在顶部调高预算上限。
+          </div>
+        )}
+        {exceedsFloor && (
+          <div class="cost-warn-msg">
+            ⚠ 本次扣除后将低于账户保底水位，提交将被护栏自动拦截。
+          </div>
+        )}
+      </div>
+
       <div class="insp-footer">
         <button
           class="btn-save-5d"
@@ -349,7 +408,7 @@ export function PromptInspector({
         >
           {busyAction === `reroll:${shot.shot_id}`
             ? "⏳ 渲染中..."
-            : `🔄 ${shot.kind === "motion_card" ? "重绘动效" : "局部重拍"} (${estReroll})`}
+            : `🔄 ${shot.kind === "motion_card" ? "重绘动效" : "重拍新Take"} (${estReroll})`}
         </button>
       </div>
     </aside>

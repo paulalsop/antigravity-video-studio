@@ -1,15 +1,18 @@
-"""Pure-code 60fps vector-crisp motion graphics renderer (Pillow + FFmpeg pipe).
+"""Pure-code 60fps vector-crisp motion graphics & $0 animatic renderer (Pillow + FFmpeg pipe).
 
-Zero API cost, 100% accurate CJK typography & formulas across 6 commercial templates:
+Zero API cost, 100% accurate CJK typography & formulas across 7 commercial templates:
   - Education:   formula_steps, concept_diagram, quiz_recap
   - E-commerce:  spec_callout, price_cta
   - Game CG:     cinematic_title
+  - Pre-vis:     animatic_card ($0 dynamic storyboard preview with optional Ken Burns anchor)
 """
 
 from __future__ import annotations
 
+import functools
 import math
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -17,17 +20,25 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-# Priority list of crisp CJK fonts on macOS & Linux.
-CJK_FONT_CANDIDATES: list[str] = [
-    "/System/Library/Fonts/PingFang.ttc",
-    "/System/Library/Fonts/Hiragino Sans GB.ttc",
-    "/System/Library/Fonts/STHeiti Medium.ttc",
-    "/System/Library/Fonts/STHeiti Light.ttc",
-    "/System/Library/Fonts/Supplemental/Songti.ttc",
-    "/Library/Fonts/Arial Unicode.ttf",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
-    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+from errors import make_sibling_tmp_path
+
+# Cross-platform priority list of crisp CJK fonts on macOS, Linux & Windows.
+CJK_FONT_CANDIDATES: list[tuple[str, str]] = [
+    ("/System/Library/Fonts/PingFang.ttc", "PingFang SC"),
+    ("/System/Library/Fonts/Hiragino Sans GB.ttc", "Hiragino Sans GB"),
+    ("/System/Library/Fonts/STHeiti Medium.ttc", "Heiti SC"),
+    ("/System/Library/Fonts/STHeiti Light.ttc", "Heiti SC"),
+    ("/System/Library/Fonts/Supplemental/Songti.ttc", "Songti SC"),
+    ("/Library/Fonts/Arial Unicode.ttf", "Arial Unicode MS"),
+    ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", "Noto Sans CJK SC"),
+    ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "Noto Sans CJK SC"),
+    ("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc", "Noto Sans CJK SC"),
+    ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "Noto Sans CJK SC"),
+    ("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", "WenQuanYi Micro Hei"),
+    ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", "WenQuanYi Zen Hei"),
+    ("C:/Windows/Fonts/msyh.ttc", "Microsoft YaHei"),
+    ("C:/Windows/Fonts/simhei.ttf", "SimHei"),
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "DejaVu Sans"),
 ]
 
 RESOLUTION_PRESETS: dict[tuple[str, str], tuple[int, int]] = {
@@ -39,7 +50,10 @@ RESOLUTION_PRESETS: dict[tuple[str, str], tuple[int, int]] = {
     ("9:16", "480p"): (480, 854),
     ("21:9", "1080p"): (2520, 1080),
     ("21:9", "720p"): (1680, 720),
+    ("21:9", "480p"): (1120, 480),
     ("1:1", "1080p"): (1080, 1080),
+    ("1:1", "720p"): (720, 720),
+    ("1:1", "480p"): (480, 480),
 }
 
 SUPPORTED_TEMPLATES = (
@@ -49,7 +63,11 @@ SUPPORTED_TEMPLATES = (
     "spec_callout",
     "price_cta",
     "cinematic_title",
+    "animatic_card",
 )
+
+# Tokenize into ASCII words/numbers, whitespace, or individual CJK/symbol chars for clean mixed wrapping.
+_WRAP_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+(?:['’.\-:/][A-Za-z0-9_]+)*|\s+|.")
 
 
 def resolve_ffmpeg_bin(name: str = "ffmpeg") -> str:
@@ -65,17 +83,51 @@ def resolve_ffmpeg_bin(name: str = "ffmpeg") -> str:
     raise FileNotFoundError(f"'{name}' binary not found. Please install FFmpeg (e.g. brew install ffmpeg).")
 
 
-def find_cjk_font_path() -> str | None:
-    for path in CJK_FONT_CANDIDATES:
+@functools.lru_cache(maxsize=1)
+def detect_cjk_font_info() -> dict[str, Any]:
+    """Probe the best available CJK font cross-platform (candidates -> fc-match -> fallback)."""
+    env_font = os.environ.get("AVT_CJK_FONT")
+    if env_font and Path(env_font).exists():
+        return {"path": env_font, "family": Path(env_font).stem, "cjk_ready": True}
+
+    for path, family in CJK_FONT_CANDIDATES:
         if Path(path).exists():
-            return path
-    return None
+            return {
+                "path": path,
+                "family": family,
+                "cjk_ready": family != "DejaVu Sans",
+            }
+
+    # Linux fontconfig fallback
+    fc_match = shutil.which("fc-match")
+    if fc_match:
+        try:
+            proc = subprocess.run(
+                [fc_match, "-f", "%{file}\n%{family}", ":lang=zh"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+            if len(lines) >= 2 and Path(lines[0]).exists():
+                return {"path": lines[0], "family": lines[1].split(",")[0], "cjk_ready": True}
+        except Exception:
+            pass
+
+    return {"path": None, "family": "Sans", "cjk_ready": False}
+
+
+def find_cjk_font_path() -> str | None:
+    return detect_cjk_font_info()["path"]
+
+
+def detect_cjk_font_family() -> str:
+    return str(detect_cjk_font_info()["family"])
 
 
 def load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     font_path = find_cjk_font_path()
     if font_path:
-        # PingFang.ttc typically stores Semibold/Medium at index 2 or 3 on macOS, Regular at 0.
         indices = [2, 1, 0] if (bold and font_path.endswith(".ttc")) else [0]
         for idx in indices:
             try:
@@ -157,24 +209,73 @@ def draw_glow_orb(
     return Image.alpha_composite(canvas.convert("RGBA"), overlay)
 
 
+def _text_width(draw: ImageDraw.ImageDraw, text: str, font: Any) -> int:
+    if not text:
+        return 0
+    bbox = draw.textbbox((0, 0), text, font=font)
+    return max(0, bbox[2] - bbox[0])
+
+
 def wrap_text(draw: ImageDraw.ImageDraw, text: str, font: Any, max_width: int) -> list[str]:
+    """Mixed CJK/English word-aware wrapping that never splits ASCII words unless wider than max_width."""
+    limit = max(40, int(max_width))
     lines: list[str] = []
     for paragraph in str(text or "").split("\n"):
         if not paragraph:
             lines.append("")
             continue
+        tokens = _WRAP_TOKEN_RE.findall(paragraph)
         current = ""
-        for ch in paragraph:
-            trial = current + ch
-            bbox = draw.textbbox((0, 0), trial, font=font)
-            if (bbox[2] - bbox[0]) <= max_width or not current:
+        for tok in tokens:
+            if not current and tok.isspace():
+                continue
+            trial = current + tok
+            if _text_width(draw, trial, font) <= limit:
                 current = trial
+                continue
+            if current:
+                lines.append(current.rstrip())
+                current = ""
+            if tok.isspace():
+                continue
+            # If single token still exceeds line width (e.g. long URL/code), fall back to char split
+            if _text_width(draw, tok, font) <= limit:
+                current = tok
             else:
-                lines.append(current)
-                current = ch
+                chunk = ""
+                for ch in tok:
+                    if _text_width(draw, chunk + ch, font) <= limit or not chunk:
+                        chunk += ch
+                    else:
+                        lines.append(chunk)
+                        chunk = ch
+                current = chunk
         if current:
-            lines.append(current)
+            lines.append(current.rstrip())
     return lines or [""]
+
+
+def fit_single_line(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    base_size: int,
+    max_width: int,
+    *,
+    bold: bool = True,
+    min_size: int = 16,
+) -> tuple[str, Any]:
+    """Shrink font size gracefully to prevent clipping; ellipsize only if still too wide at min_size."""
+    txt = str(text or "").strip()
+    size = max(min_size, int(base_size))
+    font = load_font(size, bold=bold)
+    while size > min_size and _text_width(draw, txt, font) > max_width:
+        size = max(min_size, int(size * 0.88))
+        font = load_font(size, bold=bold)
+    if _text_width(draw, txt, font) > max_width and len(txt) > 3:
+        while len(txt) > 2 and _text_width(draw, txt + "…", font) > max_width:
+            txt = txt[:-1]
+        txt = txt + "…"
+    return txt, font
 
 
 def draw_rounded_card(
@@ -209,7 +310,8 @@ def _load_optional_image(path_str: str | None) -> Image.Image | None:
     if not p.exists():
         return None
     try:
-        return ImageOps.exif_transpose(Image.open(p)).convert("RGBA")
+        with Image.open(p) as raw:
+            return ImageOps.exif_transpose(raw).convert("RGBA")
     except Exception:
         return None
 
@@ -240,6 +342,11 @@ def _build_background(template: str, width: int, height: int) -> Image.Image:
         bg = draw_glow_orb(bg, (int(width * 0.5), int(height * 0.42)), int(min(width, height) * 0.42), (249, 115, 22), 62)
         bg = draw_glow_orb(bg, (int(width * 0.85), int(height * 0.15)), int(min(width, height) * 0.25), (236, 72, 153), 46)
         return bg
+    if template == "animatic_card":
+        bg = make_vertical_gradient(width, height, (12, 15, 24), (20, 25, 39))
+        bg = add_subtle_grid(bg, spacing=max(48, width // 22), color=(148, 163, 184, 16))
+        bg = draw_glow_orb(bg, (int(width * 0.82), int(height * 0.22)), int(min(width, height) * 0.28), (249, 115, 22), 36)
+        return bg
     # cinematic_title
     bg = make_vertical_gradient(width, height, (6, 7, 11), (13, 14, 22))
     bg = draw_glow_orb(bg, (int(width * 0.5), int(height * 0.5)), int(min(width, height) * 0.34), (217, 119, 6), 34)
@@ -253,6 +360,7 @@ def _render_frame_formula_steps(
     fonts: dict[str, Any],
 ) -> Image.Image:
     w, h = bg.size
+    base_scale = min(w, h)
     frame = bg.copy()
     ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(ov)
@@ -264,32 +372,33 @@ def _render_frame_formula_steps(
 
     pad_x = int(w * 0.065)
     top_y = int(h * 0.075)
+    usable_w = w - pad_x * 2
 
-    # Top badge & title fade-in
     head_t = ease_out_cubic(progress / 0.14)
     head_y_off = int((1.0 - head_t) * 24)
     a_head = int(255 * head_t)
+    badge_w = min(usable_w, max(int(w * 0.22), _text_width(draw, badge, fonts["small_bold"]) + 38))
     draw_rounded_card(
         ov,
-        (pad_x, top_y + head_y_off, pad_x + int(w * 0.22), top_y + head_y_off + int(h * 0.045)),
+        (pad_x, top_y + head_y_off, pad_x + badge_w, top_y + head_y_off + int(h * 0.045)),
         radius=12,
         fill=(249, 115, 22, int(48 * head_t)),
         outline=(251, 146, 60, int(190 * head_t)),
         width=2,
     )
     draw.text((pad_x + 18, top_y + head_y_off + int(h * 0.01)), badge, font=fonts["small_bold"], fill=(253, 186, 116, a_head))
-    draw.text((pad_x, top_y + head_y_off + int(h * 0.06)), title, font=fonts["h1"], fill=(248, 250, 252, a_head))
 
-    # Divider sweep line
+    title_fit, title_font = fit_single_line(draw, title, int(base_scale * 0.055), usable_w, bold=True)
+    draw.text((pad_x, top_y + head_y_off + int(h * 0.06)), title_fit, font=title_font, fill=(248, 250, 252, a_head))
+
     line_y = top_y + int(h * 0.145)
-    line_w = int((w - pad_x * 2) * ease_out_cubic(progress / 0.18))
+    line_w = int(usable_w * ease_out_cubic(progress / 0.18))
     draw.rectangle((pad_x, line_y, pad_x + line_w, line_y + 3), fill=(56, 189, 248, 190))
 
-    # Steps sequential animation
     n = max(1, len(steps))
     avail_h = int(h * (0.62 if takeaway else 0.72))
     gap = int(h * 0.022)
-    card_h = min(int(h * 0.155), (avail_h - gap * (n - 1)) // n)
+    card_h = min(int(h * 0.155), max(64, (avail_h - gap * (n - 1)) // n))
     start_y = line_y + int(h * 0.035)
 
     step_span = 0.68 / n
@@ -322,7 +431,6 @@ def _render_frame_formula_steps(
 
         draw_rounded_card(ov, (x1, y1, x2, y2), radius=16, fill=fill, outline=outline, width=3 if is_active else 2)
 
-        # Step number badge
         badge_r = min(28, card_h // 3)
         cx = x1 + 48
         cy = (y1 + y2) // 2
@@ -331,7 +439,6 @@ def _render_frame_formula_steps(
         nb = draw.textbbox((0, 0), label_num, font=fonts["h3"])
         draw.text((cx - (nb[2] - nb[0]) // 2, cy - (nb[3] - nb[1]) // 2 - 4), label_num, font=fonts["h3"], fill=num_fg)
 
-        # Step text (supports dict {"expr": ..., "note": ...} or plain str)
         if isinstance(step, dict):
             main_txt = str(step.get("expr") or step.get("text") or "")
             note_txt = str(step.get("note") or "")
@@ -339,11 +446,13 @@ def _render_frame_formula_steps(
             main_txt = str(step)
             note_txt = ""
 
-        draw.text((x1 + 98, y1 + int(card_h * 0.22)), main_txt, font=fonts["formula"], fill=txt_col)
+        step_max_w = max(120, (x2 - x1) - 122)
+        fit_main, main_font = fit_single_line(draw, main_txt, int(base_scale * 0.036), step_max_w, bold=True)
+        draw.text((x1 + 98, y1 + int(card_h * (0.20 if note_txt else 0.30))), fit_main, font=main_font, fill=txt_col)
         if note_txt:
-            draw.text((x1 + 98, y1 + int(card_h * 0.60)), note_txt, font=fonts["small"], fill=(148, 163, 184, int(235 * st_t)))
+            fit_note, note_font = fit_single_line(draw, note_txt, int(base_scale * 0.022), step_max_w, bold=False, min_size=14)
+            draw.text((x1 + 98, y1 + int(card_h * 0.60)), fit_note, font=note_font, fill=(148, 163, 184, int(235 * st_t)))
 
-    # Bottom golden takeaway bar
     if takeaway:
         tk_t = ease_out_back((progress - 0.78) / 0.16)
         if tk_t > 0.01:
@@ -358,10 +467,11 @@ def _render_frame_formula_steps(
                 outline=(52, 211, 153, int(220 * clamp(tk_t))),
                 width=2,
             )
+            tk_fit, tk_font = fit_single_line(draw, f"★ 记忆口诀：{takeaway}", int(base_scale * 0.032), usable_w - 56, bold=True)
             draw.text(
                 (pad_x + 28, bar_y1 + int((bar_y2 - bar_y1) * 0.28)),
-                f"★ 记忆口诀：{takeaway}",
-                font=fonts["h3"],
+                tk_fit,
+                font=tk_font,
                 fill=(167, 243, 208, alpha),
             )
 
@@ -376,6 +486,7 @@ def _render_frame_concept_diagram(
     embedded_img: Image.Image | None = None,
 ) -> Image.Image:
     w, h = bg.size
+    base_scale = min(w, h)
     frame = bg.copy()
     ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(ov)
@@ -392,11 +503,13 @@ def _render_frame_concept_diagram(
     )
 
     pad_x = int(w * 0.06)
+    usable_w = w - pad_x * 2 - (int(min(w, h) * 0.20) if embedded_img is not None else 0)
     head_t = ease_out_cubic(progress / 0.16)
-    draw.text((pad_x, int(h * 0.07)), title, font=fonts["h1"], fill=(248, 250, 252, int(255 * head_t)))
-    draw.text((pad_x, int(h * 0.145)), subtitle, font=fonts["body"], fill=(125, 211, 252, int(235 * head_t)))
+    t_fit, t_font = fit_single_line(draw, title, int(base_scale * 0.055), usable_w, bold=True)
+    s_fit, s_font = fit_single_line(draw, subtitle, int(base_scale * 0.028), usable_w, bold=False)
+    draw.text((pad_x, int(h * 0.07)), t_fit, font=t_font, fill=(248, 250, 252, int(255 * head_t)))
+    draw.text((pad_x, int(h * 0.145)), s_fit, font=s_font, fill=(125, 211, 252, int(235 * head_t)))
 
-    # Optional embedded cartoon teacher / diagram PiP in top-right corner
     if embedded_img is not None:
         pip_size = int(min(w, h) * 0.18)
         pip_scale = 0.92 + 0.08 * ease_out_cubic(progress)
@@ -409,7 +522,6 @@ def _render_frame_concept_diagram(
         ov.paste(thumb, (px, py), mask)
         draw.ellipse((px - 3, py - 3, px + sz + 3, py + sz + 3), outline=(56, 189, 248, 220), width=4)
 
-    # Render mind-map / comparison cards
     n = max(1, min(len(nodes), 4))
     vertical = h > w
     palette = [
@@ -425,7 +537,7 @@ def _render_frame_concept_diagram(
         nt = ease_out_back((progress - (0.12 + i * 0.16)) / 0.18)
         if nt <= 0.01:
             continue
-        accent, dark = palette[i % len(palette)]
+        accent, _ = palette[i % len(palette)]
         if vertical:
             gap = int(h * 0.025)
             ch = (area_bot - area_top - gap * (n - 1)) // n
@@ -449,7 +561,6 @@ def _render_frame_concept_diagram(
             outline=(accent[0], accent[1], accent[2], int(210 * clamp(nt))),
             width=3,
         )
-        # Top accent stripe
         draw.rounded_rectangle(
             (x1 + 20, y1 + scale_off + 20, x1 + 88, y1 + scale_off + 28),
             radius=4,
@@ -457,7 +568,8 @@ def _render_frame_concept_diagram(
         )
         n_title = str(node.get("title") if isinstance(node, dict) else node)
         n_detail = str(node.get("detail") if isinstance(node, dict) else "")
-        draw.text((x1 + 22, y1 + scale_off + 46), n_title, font=fonts["h2"], fill=(248, 250, 252, alpha))
+        nt_fit, nt_font = fit_single_line(draw, n_title, int(base_scale * 0.040), (x2 - x1) - 44, bold=True)
+        draw.text((x1 + 22, y1 + scale_off + 46), nt_fit, font=nt_font, fill=(248, 250, 252, alpha))
 
         detail_lines = wrap_text(draw, n_detail, fonts["body"], (x2 - x1) - 44)
         ty = y1 + scale_off + 116
@@ -465,7 +577,6 @@ def _render_frame_concept_diagram(
             draw.text((x1 + 22, ty), line, font=fonts["body"], fill=(203, 213, 225, int(alpha * 0.92)))
             ty += int(min(w, h) * 0.044)
 
-        # Draw connector arrow to next node on horizontal layouts
         if not vertical and i < n - 1 and nt > 0.7:
             ay = (y1 + y2) // 2
             ax1 = x2 + 4
@@ -482,6 +593,7 @@ def _render_frame_quiz_recap(
     fonts: dict[str, Any],
 ) -> Image.Image:
     w, h = bg.size
+    base_scale = min(w, h)
     frame = bg.copy()
     ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(ov)
@@ -491,7 +603,7 @@ def _render_frame_quiz_recap(
     recap = str(payload.get("recap") or "记住口诀：总脚减假设，差额除腿差！")
 
     pad_x = int(w * 0.08)
-    # Question card
+    inner_w = (w - pad_x * 2) - 68
     qt = ease_out_cubic(progress / 0.15)
     q_box = (pad_x, int(h * 0.12), w - pad_x, int(h * 0.42))
     draw_rounded_card(
@@ -502,14 +614,13 @@ def _render_frame_quiz_recap(
         outline=(167, 139, 250, int(220 * qt)),
         width=3,
     )
-    draw.text((pad_x + 34, int(h * 0.15)), "💡 互动小测 · 倒计时思考", font=fonts["small_bold"], fill=(196, 181, 253, int(255 * qt)))
-    qlines = wrap_text(draw, question, fonts["h2"], (w - pad_x * 2) - 68)
+    draw.text((pad_x + 34, int(h * 0.15)), "互动小测 · 倒计时思考", font=fonts["small_bold"], fill=(196, 181, 253, int(255 * qt)))
+    qlines = wrap_text(draw, question, fonts["h2"], inner_w)
     qy = int(h * 0.215)
     for line in qlines[:3]:
         draw.text((pad_x + 34, qy), line, font=fonts["h2"], fill=(255, 255, 255, int(255 * qt)))
         qy += int(min(w, h) * 0.058)
 
-    # Countdown bar (fills during progress 0.15 -> 0.58)
     bar_y = int(h * 0.47)
     bar_h = 18
     draw.rounded_rectangle((pad_x, bar_y, w - pad_x, bar_y + bar_h), radius=9, fill=(255, 255, 255, 32))
@@ -519,7 +630,6 @@ def _render_frame_quiz_recap(
         bar_col = (249, 115, 22, 240) if cd_p < 1.0 else (16, 185, 129, 245)
         draw.rounded_rectangle((pad_x, bar_y, pad_x + fill_w, bar_y + bar_h), radius=9, fill=bar_col)
 
-    # Answer reveal after progress >= 0.58
     if progress >= 0.56:
         at = ease_out_back((progress - 0.56) / 0.18)
         aa = int(clamp(at) * 255)
@@ -533,13 +643,12 @@ def _render_frame_quiz_recap(
             width=3,
         )
         draw.text((pad_x + 34, int(h * 0.57)), "✓ 答案揭晓", font=fonts["small_bold"], fill=(110, 231, 183, aa))
-        alines = wrap_text(draw, answer, fonts["h2"], (w - pad_x * 2) - 68)
+        alines = wrap_text(draw, answer, fonts["h2"], inner_w)
         ay = int(h * 0.625)
         for line in alines[:2]:
             draw.text((pad_x + 34, ay), line, font=fonts["h2"], fill=(236, 253, 245, aa))
             ay += int(min(w, h) * 0.055)
 
-    # Golden recap pill
     if progress >= 0.74:
         rt = ease_out_cubic((progress - 0.74) / 0.16)
         r_box = (pad_x, int(h * 0.79), w - pad_x, int(h * 0.90))
@@ -551,7 +660,8 @@ def _render_frame_quiz_recap(
             outline=(250, 204, 21, int(225 * rt)),
             width=2,
         )
-        draw.text((pad_x + 34, int(h * 0.822)), f"🏆 核心总结：{recap}", font=fonts["h3"], fill=(254, 240, 138, int(255 * rt)))
+        rc_fit, rc_font = fit_single_line(draw, f"★ 核心总结：{recap}", int(base_scale * 0.032), inner_w, bold=True)
+        draw.text((pad_x + 34, int(h * 0.822)), rc_fit, font=rc_font, fill=(254, 240, 138, int(255 * rt)))
 
     return Image.alpha_composite(frame, ov).convert("RGB")
 
@@ -564,6 +674,7 @@ def _render_frame_spec_callout(
     product_img: Image.Image | None = None,
 ) -> Image.Image:
     w, h = bg.size
+    base_scale = min(w, h)
     frame = bg.copy()
     ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(ov)
@@ -574,13 +685,14 @@ def _render_frame_spec_callout(
 
     vertical = h > w
     pad_x = int(w * 0.07)
+    usable_w = w - pad_x * 2
 
-    # Header
     ht = ease_out_cubic(progress / 0.14)
-    draw.text((pad_x, int(h * 0.06)), brand, font=fonts["small_bold"], fill=(253, 186, 116, int(245 * ht)))
-    draw.text((pad_x, int(h * 0.105)), title, font=fonts["h1"], fill=(255, 255, 255, int(255 * ht)))
+    b_fit, b_font = fit_single_line(draw, brand, int(base_scale * 0.023), usable_w, bold=True)
+    t_fit, t_font = fit_single_line(draw, title, int(base_scale * 0.055), usable_w, bold=True)
+    draw.text((pad_x, int(h * 0.06)), b_fit, font=b_font, fill=(253, 186, 116, int(245 * ht)))
+    draw.text((pad_x, int(h * 0.105)), t_fit, font=t_font, fill=(255, 255, 255, int(255 * ht)))
 
-    # Product showcase card (center-top on vertical, left half on horizontal)
     zoom = 1.0 + 0.07 * ease_in_out_quad(progress)
     if vertical:
         pbox = (int(w * 0.14), int(h * 0.18), int(w * 0.86), int(h * 0.50))
@@ -593,34 +705,32 @@ def _render_frame_spec_callout(
     if product_img is not None:
         inner_w, inner_h = int((pw - 24) * zoom), int((ph - 24) * zoom)
         fitted = ImageOps.contain(product_img, (inner_w, inner_h), method=Image.Resampling.LANCZOS)
-        # Crop cleanly inside product box
         crop_box = Image.new("RGBA", (pw - 16, ph - 16), (0, 0, 0, 0))
         ox = (crop_box.width - fitted.width) // 2
         oy = (crop_box.height - fitted.height) // 2
         crop_box.paste(fitted, (ox, oy), fitted)
         ov.paste(crop_box, (pbox[0] + 8, pbox[1] + 8), crop_box)
     else:
-        # Clean glowing vector spotlight emblem when no product image is provided
         cx, cy = (pbox[0] + pbox[2]) // 2, (pbox[1] + pbox[3]) // 2
         r = int(min(pw, ph) * 0.28 * zoom)
         draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(249, 115, 22, 55), outline=(251, 146, 60, 220), width=4)
-        draw.text((cx - 88, cy - 22), "PRODUCT", font=fonts["h2"], fill=(255, 255, 255, 235))
+        pb = draw.textbbox((0, 0), "PRODUCT", font=fonts["h2"])
+        draw.text((cx - (pb[2] - pb[0]) // 2, cy - (pb[3] - pb[1]) // 2), "PRODUCT", font=fonts["h2"], fill=(255, 255, 255, 235))
 
-    # Diagonal light sweep across product box
     sweep_x = int(pbox[0] + (pw + 120) * progress - 60)
     draw.line([(sweep_x, pbox[1] + 10), (sweep_x - 45, pbox[3] - 10)], fill=(255, 255, 255, 45), width=18)
 
-    # Elastic flying spec pills (respecting 9:16 Douyin safe zone on bottom 20%)
     n = min(4, max(1, len(specs)))
     if vertical:
         list_x1, list_x2 = pad_x, w - pad_x
-        list_y1, list_y2 = int(h * 0.54), int(h * 0.80)
+        list_y1, list_y2 = int(h * 0.54), int(h * 0.77)  # Well above 22% bottom safe zone
     else:
         list_x1, list_x2 = int(w * 0.53), w - pad_x
         list_y1, list_y2 = int(h * 0.24), int(h * 0.84)
 
     gap = 18
-    pill_h = min(115, (list_y2 - list_y1 - gap * (n - 1)) // n)
+    pill_h = min(115, max(54, (list_y2 - list_y1 - gap * (n - 1)) // n))
+    pill_max_w = max(120, (list_x2 - list_x1) - 56)
     for i, sp in enumerate(specs[:n]):
         st = ease_out_back((progress - (0.14 + i * 0.14)) / 0.18)
         if st <= 0.01:
@@ -637,7 +747,8 @@ def _render_frame_spec_callout(
             outline=(251, 146, 60, int(200 * clamp(st))),
             width=2,
         )
-        draw.text((list_x1 + x_off + 28, py1 + int(pill_h * 0.28)), f"✦  {sp}", font=fonts["h3"], fill=(248, 250, 252, alpha))
+        sp_fit, sp_font = fit_single_line(draw, f"✦  {sp}", int(base_scale * 0.032), pill_max_w, bold=True)
+        draw.text((list_x1 + x_off + 28, py1 + int(pill_h * 0.28)), sp_fit, font=sp_font, fill=(248, 250, 252, alpha))
 
     return Image.alpha_composite(frame, ov).convert("RGB")
 
@@ -649,6 +760,7 @@ def _render_frame_price_cta(
     fonts: dict[str, Any],
 ) -> Image.Image:
     w, h = bg.size
+    base_scale = min(w, h)
     frame = bg.copy()
     ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(ov)
@@ -660,16 +772,16 @@ def _render_frame_price_cta(
     cta_text = str(payload.get("cta_text") or "点击左下角小黄车立即锁单 →")
 
     pad_x = int(w * 0.08)
+    usable_w = w - pad_x * 2
     cx = w // 2
 
-    # Headline
     ht = ease_out_cubic(progress / 0.14)
-    hb = draw.textbbox((0, 0), headline, font=fonts["h1"])
-    draw.text((cx - (hb[2] - hb[0]) // 2, int(h * 0.14)), headline, font=fonts["h1"], fill=(254, 240, 138, int(255 * ht)))
+    hl_fit, hl_font = fit_single_line(draw, headline, int(base_scale * 0.055), usable_w, bold=True)
+    hb = draw.textbbox((0, 0), hl_fit, font=hl_font)
+    draw.text((cx - (hb[2] - hb[0]) // 2, int(h * 0.14)), hl_fit, font=hl_font, fill=(254, 240, 138, int(255 * ht)))
 
-    # Main price card (kept well above 9:16 Douyin bottom caption area)
-    card_top = int(h * 0.25)
-    card_bot = int(h * 0.62)
+    card_top = int(h * 0.24)
+    card_bot = int(h * 0.58)
     ct = ease_out_back((progress - 0.08) / 0.18)
     draw_rounded_card(
         ov,
@@ -680,7 +792,6 @@ def _render_frame_price_cta(
         width=4,
     )
 
-    # Original price + animated red strikethrough
     orig_label = f"日常价 {original_price}"
     ob = draw.textbbox((0, 0), orig_label, font=fonts["h2"])
     ox = cx - (ob[2] - ob[0]) // 2
@@ -693,30 +804,28 @@ def _render_frame_price_cta(
         sy = oy + (ob[3] - ob[1]) // 2 + 4
         draw.line([(sx1, sy), (sx2, sy)], fill=(239, 68, 68, 250), width=6)
 
-    # Deal price giant punch-in
     dt = ease_out_back((progress - 0.34) / 0.20)
     if dt > 0.01:
-        deal_label = f"到手价  {deal_price}"
-        db = draw.textbbox((0, 0), deal_label, font=fonts["giant"])
+        deal_fit, deal_font = fit_single_line(draw, f"到手价  {deal_price}", int(base_scale * 0.088), usable_w - 48, bold=True)
+        db = draw.textbbox((0, 0), deal_fit, font=deal_font)
         dx = cx - (db[2] - db[0]) // 2
         dy = card_top + int((card_bot - card_top) * 0.44)
-        draw.text((dx, dy), deal_label, font=fonts["giant"], fill=(251, 146, 60, int(255 * clamp(dt))))
+        draw.text((dx, dy), deal_fit, font=deal_font, fill=(251, 146, 60, int(255 * clamp(dt))))
 
-    # Perks badges
     pt = ease_out_cubic((progress - 0.50) / 0.18)
     if pt > 0.01 and perks:
         perk_line = "   ·   ".join(str(p) for p in perks[:4])
-        pb = draw.textbbox((0, 0), perk_line, font=fonts["h3"])
-        draw.text((cx - (pb[2] - pb[0]) // 2, int(h * 0.655)), perk_line, font=fonts["h3"], fill=(167, 243, 208, int(245 * pt)))
+        pk_fit, pk_font = fit_single_line(draw, perk_line, int(base_scale * 0.030), usable_w, bold=True)
+        pb = draw.textbbox((0, 0), pk_fit, font=pk_font)
+        draw.text((cx - (pb[2] - pb[0]) // 2, int(h * 0.615)), pk_fit, font=pk_font, fill=(167, 243, 208, int(245 * pt)))
 
-    # Pulsing CTA button bar (safe above 22% bottom margin for 9:16)
     cta_t = ease_out_back((progress - 0.58) / 0.18)
     if cta_t > 0.01:
         pulse = 1.0 + 0.025 * math.sin(progress * math.pi * 8.0)
-        bw = int((w - pad_x * 2) * 0.86 * pulse)
-        bh = int(min(w, h) * 0.095)
+        bw = int(usable_w * 0.88 * pulse)
+        bh = int(min(w, h) * 0.092)
         bx1 = cx - bw // 2
-        by1 = int(h * 0.72)
+        by1 = int(h * 0.675)  # Safe above 22% bottom margin even on 9:16
         draw_rounded_card(
             ov,
             (bx1, by1, bx1 + bw, by1 + bh),
@@ -725,11 +834,12 @@ def _render_frame_price_cta(
             outline=(253, 186, 116, int(240 * clamp(cta_t))),
             width=3,
         )
-        cb = draw.textbbox((0, 0), cta_text, font=fonts["h3"])
+        cta_fit, cta_font = fit_single_line(draw, cta_text, int(base_scale * 0.032), bw - 44, bold=True)
+        cb = draw.textbbox((0, 0), cta_fit, font=cta_font)
         draw.text(
             (cx - (cb[2] - cb[0]) // 2, by1 + (bh - (cb[3] - cb[1])) // 2 - 4),
-            cta_text,
-            font=fonts["h3"],
+            cta_fit,
+            font=cta_font,
             fill=(255, 255, 255, int(255 * clamp(cta_t))),
         )
 
@@ -743,6 +853,7 @@ def _render_frame_cinematic_title(
     fonts: dict[str, Any],
 ) -> Image.Image:
     w, h = bg.size
+    base_scale = min(w, h)
     frame = bg.copy()
     ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(ov)
@@ -752,7 +863,6 @@ def _render_frame_cinematic_title(
     subtitle = str(payload.get("subtitle") or "深渊领主 · 莫德凯撒 登场")
     dialogue = str(payload.get("dialogue") or "")
 
-    # Fade in 0..0.22, hold, fade out 0.84..1.0
     if progress < 0.22:
         vis = ease_out_cubic(progress / 0.22)
     elif progress > 0.84:
@@ -760,7 +870,6 @@ def _render_frame_cinematic_title(
     else:
         vis = 1.0
 
-    # Drifting ember / gold particles (deterministic pseudo-random)
     for i in range(28):
         seed_x = ((i * 197 + 43) % 1000) / 1000.0
         seed_y = ((i * 313 + 71) % 1000) / 1000.0
@@ -771,34 +880,138 @@ def _render_frame_cinematic_title(
         col = (251, 191, 36, pa) if i % 3 != 0 else (249, 115, 22, pa)
         draw.ellipse((px - r, py - r, px + r, py + r), fill=col)
 
-    # Cinema widescreen black letterbox bars
     bar_h = int(h * 0.115)
     draw.rectangle((0, 0, w, bar_h), fill=(0, 0, 0, 255))
     draw.rectangle((0, h - bar_h, w, h), fill=(0, 0, 0, 255))
 
     cx, cy = w // 2, h // 2
     alpha = int(clamp(vis) * 255)
+    usable_w = int(w * 0.86)
 
-    # Chapter label
-    cl_b = draw.textbbox((0, 0), chapter_label, font=fonts["small_bold"])
-    draw.text((cx - (cl_b[2] - cl_b[0]) // 2, cy - int(h * 0.13)), chapter_label, font=fonts["small_bold"], fill=(251, 191, 36, int(alpha * 0.9)))
+    cl_fit, cl_font = fit_single_line(draw, chapter_label, int(base_scale * 0.023), usable_w, bold=True)
+    cl_b = draw.textbbox((0, 0), cl_fit, font=cl_font)
+    draw.text((cx - (cl_b[2] - cl_b[0]) // 2, cy - int(h * 0.13)), cl_fit, font=cl_font, fill=(251, 191, 36, int(alpha * 0.9)))
 
-    # Expanding gold rule
     rule_w = int(w * 0.36 * ease_out_cubic(min(1.0, progress / 0.30)))
     draw.rectangle((cx - rule_w // 2, cy - int(h * 0.075), cx + rule_w // 2, cy - int(h * 0.075) + 3), fill=(245, 158, 11, int(alpha * 0.85)))
 
-    # Main gold-white title
-    tb = draw.textbbox((0, 0), title, font=fonts["giant"])
-    draw.text((cx - (tb[2] - tb[0]) // 2, cy - int(h * 0.055)), title, font=fonts["giant"], fill=(254, 243, 199, alpha))
+    t_fit, t_font = fit_single_line(draw, title, int(base_scale * 0.088), usable_w, bold=True)
+    tb = draw.textbbox((0, 0), t_fit, font=t_font)
+    draw.text((cx - (tb[2] - tb[0]) // 2, cy - int(h * 0.055)), t_fit, font=t_font, fill=(254, 243, 199, alpha))
 
-    # Subtitle
-    sb = draw.textbbox((0, 0), subtitle, font=fonts["h3"])
-    draw.text((cx - (sb[2] - sb[0]) // 2, cy + int(h * 0.08)), subtitle, font=fonts["h3"], fill=(203, 213, 225, int(alpha * 0.9)))
+    s_fit, s_font = fit_single_line(draw, subtitle, int(base_scale * 0.032), usable_w, bold=True)
+    sb = draw.textbbox((0, 0), s_fit, font=s_font)
+    draw.text((cx - (sb[2] - sb[0]) // 2, cy + int(h * 0.08)), s_fit, font=s_font, fill=(203, 213, 225, int(alpha * 0.9)))
 
-    # Optional RPG cutscene dialogue inside bottom black bar
     if dialogue:
-        db = draw.textbbox((0, 0), dialogue, font=fonts["body"])
-        draw.text((cx - (db[2] - db[0]) // 2, h - bar_h + (bar_h - (db[3] - db[1])) // 2 - 4), dialogue, font=fonts["body"], fill=(241, 245, 249, alpha))
+        d_fit, d_font = fit_single_line(draw, dialogue, int(base_scale * 0.028), usable_w, bold=False)
+        db = draw.textbbox((0, 0), d_fit, font=d_font)
+        draw.text((cx - (db[2] - db[0]) // 2, h - bar_h + (bar_h - (db[3] - db[1])) // 2 - 4), d_fit, font=d_font, fill=(241, 245, 249, alpha))
+
+    return Image.alpha_composite(frame, ov).convert("RGB")
+
+
+def _render_frame_animatic_card(
+    bg: Image.Image,
+    progress: float,
+    payload: dict[str, Any],
+    fonts: dict[str, Any],
+    anchor_img: Image.Image | None = None,
+) -> Image.Image:
+    """Zero-cost dynamic storyboard pre-visualization card (with optional Ken Burns anchor image)."""
+    w, h = bg.size
+    base_scale = min(w, h)
+    frame = bg.copy().convert("RGBA")
+
+    # Optional Ken Burns smooth zoom on bound anchor/reference image
+    if anchor_img is not None:
+        zoom = 1.0 + 0.08 * ease_in_out_quad(progress)
+        zw, zh = int(w * zoom), int(h * zoom)
+        fitted = ImageOps.fit(anchor_img.convert("RGB"), (zw, zh), method=Image.Resampling.LANCZOS)
+        left = int((zw - w) * (0.35 + 0.30 * progress))
+        top = (zh - h) // 2
+        cropped = fitted.crop((left, top, left + w, top + h)).convert("RGBA")
+        # Subtle dark cinema scrim so storyboard HUD remains crisp and readable
+        scrim = Image.new("RGBA", (w, h), (7, 10, 18, 128))
+        frame = Image.alpha_composite(cropped, scrim)
+
+    ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(ov)
+
+    pad_x = int(w * 0.055)
+    pad_y = int(h * 0.055)
+    shot_badge = str(payload.get("shot_badge") or "ANIMATIC · $0 预演")
+    title = str(payload.get("title") or "分镜预演镜头")
+    meta_line = str(payload.get("meta") or "AI VIDEO PREVIS")
+    action_prompt = str(payload.get("action_prompt") or "")
+    camera_note = str(payload.get("camera_note") or "")
+    dialogue = str(payload.get("dialogue") or "")
+
+    # Storyboard corner viewfinders
+    corner = int(min(w, h) * 0.035)
+    c_col = (249, 115, 22, 180)
+    draw.line([(pad_x, pad_y), (pad_x + corner, pad_y)], fill=c_col, width=3)
+    draw.line([(pad_x, pad_y), (pad_x, pad_y + corner)], fill=c_col, width=3)
+    draw.line([(w - pad_x, pad_y), (w - pad_x - corner, pad_y)], fill=c_col, width=3)
+    draw.line([(w - pad_x, pad_y), (w - pad_x, pad_y + corner)], fill=c_col, width=3)
+
+    # Top HUD bar
+    fade = ease_out_cubic(min(1.0, progress / 0.15))
+    a_val = int(255 * fade)
+    b_w = min(int(w * 0.45), _text_width(draw, shot_badge, fonts["small_bold"]) + 36)
+    draw_rounded_card(
+        ov,
+        (pad_x + 14, pad_y + 14, pad_x + 14 + b_w, pad_y + 14 + int(base_scale * 0.052)),
+        radius=10,
+        fill=(249, 115, 22, int(210 * fade)),
+    )
+    draw.text((pad_x + 30, pad_y + 22), shot_badge, font=fonts["small_bold"], fill=(255, 255, 255, a_val))
+
+    m_fit, m_font = fit_single_line(draw, meta_line, int(base_scale * 0.022), int(w * 0.45), bold=True)
+    mb = draw.textbbox((0, 0), m_fit, font=m_font)
+    draw.text((w - pad_x - 18 - (mb[2] - mb[0]), pad_y + 22), m_fit, font=m_font, fill=(203, 213, 225, a_val))
+
+    # Central storyboard card when no anchor image, or floating lower-mid card when anchor exists
+    card_top = int(h * (0.48 if anchor_img is not None else 0.24))
+    card_bot = int(h * (0.76 if h > w else 0.80))
+    usable_w = w - pad_x * 2 - 28
+    draw_rounded_card(
+        ov,
+        (pad_x + 14, card_top, w - pad_x - 14, card_bot),
+        radius=18,
+        fill=(11, 15, 26, 205),
+        outline=(255, 255, 255, 42),
+        width=2,
+    )
+    t_fit, t_font = fit_single_line(draw, title, int(base_scale * 0.044), usable_w - 48, bold=True)
+    draw.text((pad_x + 38, card_top + 22), t_fit, font=t_font, fill=(248, 250, 252, a_val))
+
+    cursor_y = card_top + int(base_scale * 0.095)
+    if camera_note:
+        c_fit, c_font = fit_single_line(draw, f"运镜/光影：{camera_note}", int(base_scale * 0.023), usable_w - 48, bold=False)
+        draw.text((pad_x + 38, cursor_y), c_fit, font=c_font, fill=(125, 211, 252, a_val))
+        cursor_y += int(base_scale * 0.042)
+
+    if action_prompt:
+        act_lines = wrap_text(draw, action_prompt, fonts["body"], usable_w - 48)
+        for ln in act_lines[:3]:
+            if cursor_y + int(base_scale * 0.04) > card_bot - 16:
+                break
+            draw.text((pad_x + 38, cursor_y), ln, font=fonts["body"], fill=(226, 232, 240, a_val))
+            cursor_y += int(base_scale * 0.040)
+
+    # Progress timeline bar along bottom of card
+    bar_y = card_bot - 14
+    draw.rounded_rectangle((pad_x + 38, bar_y, w - pad_x - 38, bar_y + 6), radius=3, fill=(255, 255, 255, 36))
+    fill_w = max(8, int((w - pad_x * 2 - 76) * clamp(progress)))
+    draw.rounded_rectangle((pad_x + 38, bar_y, pad_x + 38 + fill_w, bar_y + 6), radius=3, fill=(249, 115, 22, 230))
+
+    # Optional dialogue preview strip if subtitles aren't separately burned
+    if dialogue and payload.get("show_inline_dialogue"):
+        d_fit, d_font = fit_single_line(draw, dialogue, int(base_scale * 0.026), usable_w, bold=True)
+        db = draw.textbbox((0, 0), d_fit, font=d_font)
+        dy = int(h * (0.80 if h > w else 0.86))
+        draw.text(((w - (db[2] - db[0])) // 2, dy), d_fit, font=d_font, fill=(254, 240, 138, a_val))
 
     return Image.alpha_composite(frame, ov).convert("RGB")
 
@@ -813,15 +1026,16 @@ def render_motion_card(
     resolution: str = "1080p",
     fps: int = 60,
 ) -> dict[str, Any]:
-    """Render one of the 6 pure-code motion graphics templates directly to 60fps MP4."""
+    """Render one of the 7 pure-code motion graphics / animatic templates atomically to MP4."""
     tpl = template if template in SUPPORTED_TEMPLATES else "formula_steps"
     width, height = resolve_dimensions(aspect_ratio, resolution)
-    dur = max(1.0, float(duration))
-    target_fps = max(24, int(fps))
+    dur = max(0.8, float(duration))
+    target_fps = max(15, int(fps))
     total_frames = max(1, int(round(dur * target_fps)))
 
     dest = Path(output_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_out = make_sibling_tmp_path(dest, suffix=".mp4")
     ffmpeg = resolve_ffmpeg_bin("ffmpeg")
 
     base_scale = min(width, height)
@@ -868,46 +1082,73 @@ def render_motion_card(
         "19",
         "-pix_fmt",
         "yuv420p",
+        "-video_track_timescale",
+        "90000",
         "-c:a",
         "aac",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
         "-b:a",
         "128k",
         "-movflags",
         "+faststart",
         "-shortest",
-        str(dest),
+        str(tmp_out),
     ]
 
-    proc = subprocess.Popen(
+    with subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
-    )
-    assert proc.stdin is not None
-    try:
-        for idx in range(total_frames):
-            progress = idx / float(max(1, total_frames - 1))
-            if tpl == "formula_steps":
-                img = _render_frame_formula_steps(bg, progress, payload, fonts)
-            elif tpl == "concept_diagram":
-                img = _render_frame_concept_diagram(bg, progress, payload, fonts, embedded_img)
-            elif tpl == "quiz_recap":
-                img = _render_frame_quiz_recap(bg, progress, payload, fonts)
-            elif tpl == "spec_callout":
-                img = _render_frame_spec_callout(bg, progress, payload, fonts, embedded_img)
-            elif tpl == "price_cta":
-                img = _render_frame_price_cta(bg, progress, payload, fonts)
-            else:
-                img = _render_frame_cinematic_title(bg, progress, payload, fonts)
-            proc.stdin.write(img.tobytes())
-        proc.stdin.close()
-    except BrokenPipeError:
-        pass
-    stderr_bytes = proc.stderr.read() if proc.stderr else b""
-    rc = proc.wait()
-    if rc != 0:
-        raise RuntimeError(f"FFmpeg motion render failed (exit {rc}): {stderr_bytes.decode('utf-8', errors='replace')[-600:]}")
+    ) as proc:
+        assert proc.stdin is not None
+        try:
+            try:
+                for idx in range(total_frames):
+                    progress = idx / float(max(1, total_frames - 1))
+                    if tpl == "formula_steps":
+                        img = _render_frame_formula_steps(bg, progress, payload, fonts)
+                    elif tpl == "concept_diagram":
+                        img = _render_frame_concept_diagram(bg, progress, payload, fonts, embedded_img)
+                    elif tpl == "quiz_recap":
+                        img = _render_frame_quiz_recap(bg, progress, payload, fonts)
+                    elif tpl == "spec_callout":
+                        img = _render_frame_spec_callout(bg, progress, payload, fonts, embedded_img)
+                    elif tpl == "price_cta":
+                        img = _render_frame_price_cta(bg, progress, payload, fonts)
+                    elif tpl == "animatic_card":
+                        img = _render_frame_animatic_card(bg, progress, payload, fonts, embedded_img)
+                    else:
+                        img = _render_frame_cinematic_title(bg, progress, payload, fonts)
+                    proc.stdin.write(img.tobytes())
+            except BrokenPipeError:
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+            stderr_bytes = proc.stderr.read() if proc.stderr else b""
+            if proc.stderr:
+                proc.stderr.close()
+            rc = proc.wait()
+            if rc != 0:
+                raise RuntimeError(
+                    f"FFmpeg motion render failed (exit {rc}): {stderr_bytes.decode('utf-8', errors='replace')[-600:]}"
+                )
+            os.replace(tmp_out, dest)
+        except BaseException:
+            try:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=3)
+            except Exception:
+                pass
+            tmp_out.unlink(missing_ok=True)
+            raise
 
     return {
         "template": tpl,

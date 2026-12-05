@@ -8,12 +8,16 @@ import re
 from pathlib import Path
 from typing import Any
 
-# Patterns that match aitoken API keys, Bearer tokens, and key=value credentials.
-_SK_CN_PATTERN = re.compile(r"\bsk-cn-[A-Za-z0-9_\-]{6,}\b")
-_SK_GEN_PATTERN = re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}\b")
+# Patterns that match aitoken API keys, Bearer tokens, URL query secrets, and key=value credentials.
+# Use negative lookbehind on alphanumeric chars (instead of \b) so keys adjacent to '_' are still caught.
+_SK_CN_PATTERN = re.compile(r"(?<![A-Za-z0-9])sk-cn-[A-Za-z0-9_\-]{6,}")
+_SK_GEN_PATTERN = re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_\-]{8,}")
 _BEARER_PATTERN = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=\-]{8,}")
+_URL_SECRET_PATTERN = re.compile(
+    r"(?i)([?&](?:api[_-]?key|token|access[_-]?token|secret|auth|key)=)([^&\s'\"]{4,})"
+)
 _KV_SECRET_PATTERN = re.compile(
-    r"(?i)(['\"]?(?:api[_-]?key|x-api-key|authorization|client[_-]?secret|secret|access[_-]?token)['\"]?\s*[:=]\s*['\"]?)([A-Za-z0-9._~+/=\-]{8,})(['\"]?)"
+    r"(?i)(['\"]?(?:api[_-]?key|x-api-key|x-auth-token|authorization|client[_-]?secret|secret|access[_-]?token|refresh[_-]?token|session[_-]?token)['\"]?\s*[:=]\s*['\"]?)([A-Za-z0-9._~+/=\-]{8,})(['\"]?)"
 )
 
 SENSITIVE_DICT_KEYS = frozenset(
@@ -21,12 +25,19 @@ SENSITIVE_DICT_KEYS = frozenset(
         "api_key",
         "apikey",
         "x-api-key",
+        "x-auth-token",
         "authorization",
         "secret",
         "client_secret",
         "access_token",
         "refresh_token",
         "bearer_token",
+        "session_token",
+        "id_token",
+        "auth_token",
+        "private_key",
+        "cookie",
+        "set-cookie",
         "password",
     }
 )
@@ -46,12 +57,13 @@ def mask_api_key(api_key: str | None) -> str:
 
 
 def redact_text(text: str) -> str:
-    """Scrub API keys, Bearer tokens, and secret key-value pairs from arbitrary text."""
+    """Scrub API keys, Bearer tokens, URL query secrets, and key-value credentials from arbitrary text."""
     if not text:
         return text
     out = _BEARER_PATTERN.sub("Bearer ***REDACTED***", text)
     out = _SK_CN_PATTERN.sub("sk-cn-***REDACTED***", out)
     out = _SK_GEN_PATTERN.sub("sk-***REDACTED***", out)
+    out = _URL_SECRET_PATTERN.sub(r"\1***REDACTED***", out)
     out = _KV_SECRET_PATTERN.sub(r"\1***REDACTED***\3", out)
     return out
 
@@ -79,8 +91,16 @@ def redact_obj(value: Any) -> Any:
     return value
 
 
+class RedactingFormatter(logging.Formatter):
+    """Formatter that scrubs formatted message AND exception tracebacks."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        rendered = super().format(record)
+        return redact_text(rendered)
+
+
 class RedactingFilter(logging.Filter):
-    """Logging filter that guarantees secrets are scrubbed from every log record."""
+    """Logging filter that guarantees secrets are scrubbed from every log record and traceback."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.msg, str):
@@ -90,19 +110,30 @@ class RedactingFilter(logging.Filter):
                 record.args = redact_obj(record.args)
             elif isinstance(record.args, tuple):
                 record.args = tuple(redact_obj(a) for a in record.args)
+        if record.exc_text:
+            record.exc_text = redact_text(record.exc_text)
+        elif record.exc_info:
+            # Pre-format & scrub exception text so no secret inside tracebacks leaks
+            fmt = logging.Formatter()
+            record.exc_text = redact_text(fmt.formatException(record.exc_info))
+            record.exc_info = None
         return True
 
 
 def install_log_redaction(logger_name: str = "avt") -> logging.Logger:
-    """Attach RedactingFilter to the named logger and its handlers."""
-    log = logging.getLogger(logger_name)
+    """Attach RedactingFilter + RedactingFormatter to the named logger, root logger, and httpx."""
     flt = RedactingFilter()
-    if not any(isinstance(f, RedactingFilter) for f in log.filters):
-        log.addFilter(flt)
-    for handler in log.handlers:
-        if not any(isinstance(f, RedactingFilter) for f in handler.filters):
-            handler.addFilter(flt)
-    return log
+    targets = [logging.getLogger(logger_name), logging.getLogger(), logging.getLogger("httpx")]
+    for log in targets:
+        if not any(isinstance(f, RedactingFilter) for f in log.filters):
+            log.addFilter(flt)
+        for handler in log.handlers:
+            if not any(isinstance(f, RedactingFilter) for f in handler.filters):
+                handler.addFilter(flt)
+            if handler.formatter and not isinstance(handler.formatter, RedactingFormatter):
+                fmt_str = getattr(handler.formatter, "_fmt", "%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+                handler.setFormatter(RedactingFormatter(fmt_str))
+    return logging.getLogger(logger_name)
 
 
 def private_opener(path: str | os.PathLike[str], flags: int) -> int:

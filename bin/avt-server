@@ -7,20 +7,21 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/bin:${PATH}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 VENV_PY="${PLUGIN_ROOT}/server/.venv/bin/python"
+UI_HTML="${PLUGIN_ROOT}/ui/dist/app.html"
 
 if [[ -x "${VENV_PY}" ]]; then
   exec "${VENV_PY}" \
     "${PLUGIN_ROOT}/server/avt_server.py" \
-    --ui_html="${PLUGIN_ROOT}/ui/dist/app.html" \
+    --ui_html="${UI_HTML}" \
     "$@"
 fi
 
 if command -v uv >/dev/null 2>&1; then
   exec uv run --project "${PLUGIN_ROOT}/server" \
     python "${PLUGIN_ROOT}/server/avt_server.py" \
-    --ui_html="${PLUGIN_ROOT}/ui/dist/app.html" \
+    --ui_html="${UI_HTML}" \
     "$@"
 fi
 
-echo "avt-server: neither server/.venv nor 'uv' was found. Install uv or run ./install.sh." >&2
+echo "avt-server: neither server/.venv nor 'uv' was found. Install uv (brew install uv) or run ./install.sh." >&2
 exit 1
