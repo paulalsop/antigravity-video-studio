@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +28,7 @@ def build_colab_voice_bundle(
             "chapter_id": ch["chapter_id"],
             "text": dialogue,
             "target_duration": float(sh.get("duration") or 5.0),
-            "output_filename": f"{sh['shot_id']}_voice.wav",
+            "output_filename": f"{re.sub(r'[^\w\-]+', '_', str(sh['shot_id'])).strip('_') or 'shot'}_voice.wav",
         }
         for ch in project.get("chapters") or []
         for sh in ch.get("shots") or []

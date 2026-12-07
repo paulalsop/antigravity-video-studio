@@ -799,12 +799,16 @@ class ProjectManager:
         idem = make_idempotency_key(project["project_id"], shot_id, shot["attempts"], suffix=f"upgrade-{target_resolution}")
         shot["status"], shot["progress"], shot["reserved_amount"] = "submitting", 10, est
         self.save_project(project, pdir)
+        new_tid: str | None = None
         try:
             sub = await client.submit_video_generation(payload, idempotency_key=idem)
             new_tid = str(sub.get("id") or sub.get("task_id"))
+            self._active_tasks.setdefault(project["project_id"], {})[shot_id] = new_tid
             shot["status"], shot["progress"] = "running", 30
             self.save_project(project, pdir)
-            final = await client.poll_video_generation(new_tid, poll_interval=poll_interval)
+            final = await client.poll_video_generation(
+                new_tid, poll_interval=poll_interval, cancel_event=self._cancel_events.get(project["project_id"]),
+            )
             tnum = len(shot.get("takes") or []) + 1
             dl = await client.download_task_outputs(final, dest_dir=pdir / "takes", stem=f"{shot_id}_take{tnum}_{target_resolution}")
             charged = round(float(final.get("charged_amount") or est), 4)
@@ -823,9 +827,16 @@ class ProjectManager:
             return {"shot_id": shot_id, "status": "succeeded", "progress_pct": 100, "eta_sec": 0, "cost_estimate": charged, "take": new_tk}
         except asyncio.CancelledError:
             shot["status"], shot["reserved_amount"] = prev_status, 0.0
+            if new_tid:
+                try:
+                    await client.cancel_video_generation(new_tid)
+                except Exception:
+                    pass
             self.save_project(project, pdir)
             raise
         except Exception as exc:
             shot["status"], shot["reserved_amount"], shot["error"] = "failed", 0.0, str(exc)
             self.save_project(project, pdir)
             raise
+        finally:
+            self._active_tasks.get(project["project_id"], {}).pop(shot_id, None)

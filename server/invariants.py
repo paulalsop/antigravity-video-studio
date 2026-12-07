@@ -1,4 +1,4 @@
-"""Executable Formal Invariants Registry (INV-001 .. INV-028) for Antigravity Video Studio (avt).
+"""Executable Formal Invariants Registry (INV-001 .. INV-032) for Antigravity Video Studio (avt).
 
 Single source of truth shared by runtime verification, docs/INVARIANTS.md, and test_invariants_formal.py.
 """
@@ -48,6 +48,10 @@ INVARIANTS: tuple[InvariantSpec, ...] = (
     InvariantSpec("INV-026", "errors", "Self-Healing Structured Error Contract", "d=classify_exception(e).to_response_dict() => d['ok']==False and required_keys<=d.keys()", "HIGH", "errors.classify_exception"),
     InvariantSpec("INV-027", "errors", "Zero Secret Leakage in Domain Errors", "secret not in str(AVTError/AiTokenError) and secret not in to_response_dict()", "CRITICAL", "errors.AVTError"),
     InvariantSpec("INV-028", "parity", "SKILL.md <-> MCP Model-Visible Tool Parity", "skill_tools <= model_visible_tools and len(skill_lines)<=150", "HIGH", "avt_server.AVTStudioApp.build_tool_list"),
+    InvariantSpec("INV-029", "budget", "Non-Finite Float Budget Guard Fail-Closed", "any(not isfinite(x)) => check_can_submit()==(False,'invalid_numeric_budget_parameter*') and update_config()=>ValueError", "CRITICAL", "budget_guard.BudgetGuardManager.check_can_submit"),
+    InvariantSpec("INV-030", "security", "Live Symlink-Swap TOCTOU Resistance & Output Containment", "symlink_swap_to_outside => _resolve_allowed_live() is None and avt_render_motion_shot(outside)=>PATH_NOT_ALLOWED", "CRITICAL", "media_daemon.MediaDaemon._resolve_allowed_live"),
+    InvariantSpec("INV-031", "security", "Text vs Dict Secret Redaction Parity", "forall k in {password,bearer_token,auth_token,id_token,private_key,apikey}: secret not in redact_text(f'{k}={secret}')", "CRITICAL", "redaction.redact_text"),
+    InvariantSpec("INV-032", "project", "Colab Voice Filename Sanitization & Manifest Version Parity", "output_filename has no '/' or '..' and plugin/ui/server/pyproject versions aligned", "HIGH", "colab_voice_bridge.build_colab_voice_bundle"),
 )
 
 INVARIANT_BY_ID: dict[str, InvariantSpec] = {inv.id: inv for inv in INVARIANTS}

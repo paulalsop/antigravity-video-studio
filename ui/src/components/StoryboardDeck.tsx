@@ -1,5 +1,5 @@
 import { Fragment } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import type { Chapter, Shot, StoryboardValidation, VideoProject } from "../types";
 import { IconCheck, IconChevronLeft, IconChevronRight, IconColumns, IconFilm, IconLink, IconRotateCcw, IconStar } from "./Icons";
 import { formatTimeMMSS, getActiveTake, Modal, shotCode } from "./shared";
@@ -41,6 +41,13 @@ export function StoryboardDeck({
   const [dragOverShotId, setDragOverShotId] = useState<string | null>(null);
   const [compareOpen, setCompareOpen] = useState(false);
   const [showValidationDetail, setShowValidationDetail] = useState(false);
+
+  // R2-BUG-05 fix: keep activeChapterId synced when switching projects or navigating across chapters via StageMonitor
+  useEffect(() => {
+    const owner = selectedShotId ? project.chapters.find((c) => c.shots.some((s) => s.shot_id === selectedShotId)) : undefined;
+    const targetId = owner?.chapter_id || project.chapters[0]?.chapter_id || "";
+    if (targetId && targetId !== activeChapterId) setActiveChapterId(targetId);
+  }, [project.project_id, selectedShotId]);
 
   const currentChapter: Chapter | undefined = project.chapters.find((c) => c.chapter_id === activeChapterId) || project.chapters[0];
   const allShots = project.chapters.flatMap((c) => c.shots);

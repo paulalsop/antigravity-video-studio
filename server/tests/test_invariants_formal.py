@@ -320,12 +320,69 @@ def test_formal_invariants_inv001_through_inv028(tmp_path: Path) -> None:
             }
             skill_txt = (repo_root / "skills" / "avt" / "SKILL.md").read_text(encoding="utf-8")
             assert len(skill_txt.splitlines()) <= 150
+            assert "FFMPEG_NOT_FOUND" not in skill_txt
             mentioned = set(re.findall(r"`(avt_[a-z0-9_]+|open_video_studio)`", skill_txt))
             assert mentioned <= vis_tools
         finally:
             app.close()
 
+    def v_inv029() -> None:
+        bg = BudgetGuardManager(tmp_path / "inv029")
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            ok, reason = bg.check_can_submit(
+                available_balance=100.0, project_spent=0.0, project_reserved=0.0,
+                project_budget=50.0, estimated_next_cost=bad,
+            )
+            assert not ok and reason and reason.startswith("invalid_numeric_budget_parameter")
+            try:
+                bg.update_config(min_balance_floor=bad)
+                raise AssertionError("NaN/Inf floor must raise ValueError")
+            except ValueError:
+                pass
+
+    def v_inv030() -> None:
+        import asyncio
+        droot = tmp_path / "inv030_data"
+        proot = tmp_path / "inv030_proj"
+        outside = tmp_path / "inv030_secret.txt"
+        outside.write_text("TOP_SECRET", encoding="utf-8")
+        md = MediaDaemon(droot, allowed_roots=[proot])
+        proot.mkdir(parents=True, exist_ok=True)
+        victim = proot / "clip.mp4"
+        victim.write_bytes(b"safe")
+        assert md._is_path_allowed(victim, raw_input=str(victim)) is True
+        victim.unlink()
+        victim.symlink_to(outside)
+        # Live resolver MUST reject immediate symlink swap even within 0.5s TTL window
+        assert md._resolve_allowed_live(str(victim)) is None
+        app = AVTStudioApp(data_dir=droot, projects_root=proot, start_media_daemon=False)
+        try:
+            res = asyncio.run(app.handle_tool_call("avt_render_motion_shot", {"output_path": str(tmp_path / "escape.mp4")}))
+            payload = json.loads(res[0].text)
+            assert payload["ok"] is False and payload["error_code"] == "PATH_NOT_ALLOWED"
+        finally:
+            app.close()
+
+    def v_inv031() -> None:
+        secret = "SuperSecretValue987654"
+        for k in ("password", "bearer_token", "auth_token", "id_token", "private_key", "apikey"):
+            scrubbed = redact_text(f"{k}={secret}")
+            assert secret not in scrubbed, f"leaked {k}"
+            assert redact_text(scrubbed) == scrubbed
+
+    def v_inv032() -> None:
+        from colab_voice_bridge import build_colab_voice_bundle
+        proj = {"project_id": "p", "title": "t", "chapters": [{"chapter_id": "c1", "shots": [{"shot_id": "../../evil/shot", "dialogue": "你好世界", "duration": 4}]}]}
+        bundle = build_colab_voice_bundle(project=proj, reference_audio_filename="ref.wav")
+        fname = bundle["manifest"]["lines"][0]["output_filename"]
+        assert "/" not in fname and ".." not in fname and fname.endswith("_voice.wav")
+        repo_root = Path(__file__).resolve().parent.parent.parent
+        p_ver = json.loads((repo_root / "plugin.json").read_text(encoding="utf-8"))["version"]
+        u_ver = json.loads((repo_root / "ui" / "package.json").read_text(encoding="utf-8"))["version"]
+        from avt_server import SERVER_VERSION
+        assert p_ver == u_ver == SERVER_VERSION
+
     verifiers = {f"INV-{i:03d}": locals()[f"v_inv{i:03d}"] for i in range(1, len(INVARIANTS) + 1)}
     report = run_invariant_suite(verifiers)
     assert report["ok"], f"Invariant failures={report['failures']} missing={report['missing']}"
-    assert report["verified"] == len(INVARIANTS) == 28
+    assert report["verified"] == len(INVARIANTS) == 32

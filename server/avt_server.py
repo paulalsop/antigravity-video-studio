@@ -690,9 +690,13 @@ class AVTStudioApp:
                         tk["media_url"] = self.media_daemon.media_url_for(tk["local_video_path"])
                     return _json_result({"ok": True, "result": res})
                 raw_out = args.get("output_path")
-                if raw_out and ".." in Path(str(raw_out)).parts:
-                    raise ValueError("output_path must not contain '..' path traversal segments.")
-                out_p = Path(str(raw_out)).resolve() if raw_out else (self.data_dir / "motion_preview.mp4")
+                if raw_out:
+                    raw_s = str(raw_out)
+                    out_p = Path(raw_s).resolve()
+                    if ".." in Path(raw_s).parts or "\x00" in raw_s or not self.media_daemon._is_path_allowed(out_p, raw_input=raw_s):
+                        raise AVTError("PATH_NOT_ALLOWED", "output_path 必须位于受控工程目录或插件数据目录内，拒绝写入任意系统路径。", fix_hint="省略 output_path 使用默认目录，或指定当前工程目录下的 .mp4 路径。", next_action="重试 avt_render_motion_shot 并传入工程目录内的路径。", status_code=403)
+                else:
+                    out_p = self.data_dir / "motion_preview.mp4"
                 res = await asyncio.to_thread(render_motion_card, template=str(args.get("template") or "formula_steps"), payload=dict(args.get("payload") or {}), output_path=out_p, duration=float(args.get("duration") or 4.0), aspect_ratio=str(args.get("aspect_ratio") or "16:9"), resolution=str(args.get("resolution") or "1080p"), fps=60)
                 res["media_url"] = self.media_daemon.media_url_for(out_p)
                 return _json_result({"ok": True, "render": res})

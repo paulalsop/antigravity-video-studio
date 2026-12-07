@@ -136,3 +136,29 @@ Every benchmark computes a deterministic SHA-256 digest (`check`) over its full 
 | Doctor Modal | `1440×900` | `dark` | `false` (`1440/1440`) | `0` | `1` modal, `1,502` chars | **PASS** |
 | Cost Ledger Modal | `1440×900` | `dark` | `false` (`1440/1440`) | `0` | `1` modal, `1,277` chars | **PASS** |
 | Narrow Aux Unauth | `520×900` | `dark` | `false` (`520/520`) | `0` | Unauth strip visible, `4` clips (2-col grid) | **PASS** |
+
+---
+
+## 7. Round-2 Post-Merge Deep Audit Addendum (on `main`)
+
+After fast-forward merging `feat/avt-100x-distill` (`a6b5ba9`) into `main`, a second adversarial full-repo audit uncovered and fixed **10 additional security, concurrency, UI state & parity defects**, locked by **4 new formal invariants (`INV-029..INV-032`)** and **250 additional seeded PBT fuzz cases**:
+
+| ID | Severity | File | Root Cause | Fix & Verification |
+| :--- | :---: | :--- | :--- | :--- |
+| **R2-SEC-01** | HIGH | `server/avt_server.py` | `avt_render_motion_shot(output_path=...)` only rejected `..` parts, allowing arbitrary absolute system paths to be overwritten via `os.replace` and exposed in `media_daemon`. | Enforced `media_daemon._is_path_allowed` containment on `output_path` (`PATH_NOT_ALLOWED`, HTTP 403), locked by `INV-030`. |
+| **R2-SEC-02** | HIGH | `server/media_daemon.py` | `_fast_realpath` 0.5s TTL cache could allow symlink-swap TOCTOU between ACL check and `open()` in `_serve_media` / `_require_allowed` / `_handle_upload`. | Added uncached live `_resolve_allowed_live()` for all HTTP I/O endpoints + symlink rejection on upload target, locked by `INV-030`. |
+| **R2-SEC-03** | HIGH | `server/redaction.py` | `_KV_SECRET_PATTERN` omitted `password`, `bearer_token`, `auth_token`, `id_token`, `private_key`, `apikey` despite `SENSITIVE_DICT_KEYS` covering them, risking log/traceback leaks. | Aligned `_KV_SECRET_PATTERN` to 100% parity with `SENSITIVE_DICT_KEYS`, locked by `INV-031` + 100 seeded PBT cases. |
+| **R2-BUG-05** | HIGH | `ui/src/components/StoryboardDeck.tsx` | `activeChapterId` initialized once on mount and never synced when switching projects or navigating across chapters via `StageMonitor` (`ArrowRight` / playlist). | Added `useEffect` syncing `activeChapterId` on `[project.project_id, selectedShotId]`. |
+| **R2-BUG-06** | HIGH | `ui/src/components/PromptInspector.tsx` | Form state only re-synced on `[shot?.shot_id]`, so server-side updates to the same shot (1080p upgrade, AI `avt_update_shot`, tail-frame chaining) left stale form fields that overwrote changes on save. | Re-keyed `useEffect` on server-state fingerprint (`shotSyncKey`). |
+| **R2-BUG-07** | HIGH | `server/motion_renderer.py` | `wrap_text` keyed LRU cache by `id(font)` (holding strong refs + address-reuse collision risk), and `detect_cjk_font_info()` ignored runtime `AVT_CJK_FONT` env changes. | Replaced with bounded `_WRAP_CACHE` keyed on `(path, size, index, text, limit)` and env-parameterized `_detect_cjk_font_cached(env_font)`. |
+| **R2-BUG-08** | HIGH | `server/budget_guard.py` | `NaN` / `Inf` float comparisons return `False` in Python, silently bypassing `min_balance_floor` and `project_budget_limit` in `check_can_submit` and `_opt_floor`. | Added `math.isfinite()` fail-closed guard (`invalid_numeric_budget_parameter`) & `ValueError` in config updates, locked by `INV-029` + 100 seeded PBT cases. |
+| **R2-BUG-09** | MEDIUM | `server/project_engine.py` | `upgrade_draft_shot` did not register `new_tid` in `_active_tasks` or pass `cancel_event`, so `avt_cancel_run` could not cancel in-flight 1080p upgrades. | Registered `new_tid` in `_active_tasks`, wired `cancel_event`, and cancelled upstream on `CancelledError` with `finally` cleanup. |
+| **R2-BUG-10** | MEDIUM | `server/colab_voice_bridge.py` | `output_filename` interpolated raw `shot_id` without sanitizing `/` or `..`. | Sanitized `shot_id` via `re.sub(r'[^\w\-]+', '_', ...)`, locked by `INV-032` + 50 seeded PBT cases. |
+| **R2-BUG-11** | MEDIUM | `skills/avt/SKILL.md`, `plugin.json`, `ui/package.json`, `server/pyproject.toml`, `ui/src/app.tsx` | `SKILL.md` referenced non-existent error code `FFMPEG_NOT_FOUND` (actual: `FFMPEG_MISSING`), and versions drifted across `0.1.0` / `0.3.0` / `0.4.0`. | Fixed error code to `FFMPEG_MISSING` and unified version to `0.4.0` across all manifests, locked by `INV-028` & `INV-032`. |
+
+**Round-2 Post-Fix Verification**:
+- `node scripts/check-loc.mjs --enforce`: **8,376 lines (-50.17% vs 16,810)**, **58.27 c/l <= 75.0** (PASS)
+- `pytest -v -W error`: **36/36 PASSED** (incl. `INV-001..INV-032` + 1,950+ seeded PBT cases, 0 warnings)
+- `npm run typecheck && npm test`: **0 errors**, `ui/dist/app.html` = **788.3 KB**, 0 emojis (PASS)
+- `node scripts/bench-hotpaths.mjs`: **9/9 faster** (up to **826× / 280×**), **9/9 bit-exact checksum MATCH**
+

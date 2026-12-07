@@ -72,7 +72,11 @@ export function PromptInspector({
   const [form, setForm] = useState<DraftForm>(() => fromShot(shot));
   const [showAdvanced, setShowAdvanced] = useState(false);
 
-  useEffect(() => { if (shot) setForm(fromShot(shot)); }, [shot?.shot_id]);
+  // R2-BUG-06 fix: sync form when server-side updates modify the currently selected shot (upgrade/AI edit/chaining)
+  const shotSyncKey = shot
+    ? [shot.shot_id, shot.model, shot.resolution, shot.draft, shot.compiled_prompt, shot.action_prompt, shot.dialogue, shot.motion_template, (shot.anchor_ids || []).join(",")].join("|")
+    : "";
+  useEffect(() => { if (shot) setForm(fromShot(shot)); }, [shotSyncKey]);
 
   const patch = <K extends keyof DraftForm>(key: K, val: DraftForm[K]) => setForm((prev) => ({ ...prev, [key]: val }));
   const toggleIn = (key: "anchorIds" | "styleTags", item: string) =>

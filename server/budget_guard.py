@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import threading
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -28,7 +29,16 @@ def _opt_floor(val: Any) -> float | None:
     if val is None:
         return None
     f = float(val)
+    if not math.isfinite(f):
+        raise ValueError("min_balance_floor must be a finite number.")
     return round(f, 2) if f > 0 else None
+
+
+def _finite_float(val: Any, name: str) -> float:
+    f = float(val)
+    if not math.isfinite(f):
+        raise ValueError(f"{name} must be a finite number.")
+    return f
 
 
 @dataclass
@@ -177,11 +187,11 @@ class BudgetGuardManager:
             if min_balance_floor_usd is not ...:
                 c.min_balance_floor_usd = _opt_floor(min_balance_floor_usd)
             if default_project_budget not in (..., None):
-                setattr(c, "default_project_budget_usd" if is_usd else "default_project_budget_cny", max(0.5, round(float(default_project_budget), 2)))
+                setattr(c, "default_project_budget_usd" if is_usd else "default_project_budget_cny", max(0.5, round(_finite_float(default_project_budget, "default_project_budget"), 2)))
             if default_project_budget_cny not in (..., None):
-                c.default_project_budget_cny = max(1.0, round(float(default_project_budget_cny), 2))
+                c.default_project_budget_cny = max(1.0, round(_finite_float(default_project_budget_cny, "default_project_budget_cny"), 2))
             if default_project_budget_usd not in (..., None):
-                c.default_project_budget_usd = max(0.5, round(float(default_project_budget_usd), 2))
+                c.default_project_budget_usd = max(0.5, round(_finite_float(default_project_budget_usd, "default_project_budget_usd"), 2))
             if require_pilot_for_long_projects not in (..., None):
                 c.require_pilot_for_long_projects = bool(require_pilot_for_long_projects)
             if pilot_shot_threshold not in (..., None):
@@ -266,6 +276,9 @@ class BudgetGuardManager:
         is_pilot: bool = False, pilot_approved: bool = False, total_chapters: int = 1, total_ai_shots: int = 1,
     ) -> tuple[bool, str | None]:
         """Pre-flight safety check executed before submitting any paid AI video job."""
+        for fname, fval in (("estimated_next_cost", estimated_next_cost), ("project_spent", project_spent), ("project_reserved", project_reserved), ("available_balance", available_balance), ("project_budget", project_budget)):
+            if fval is not None and not math.isfinite(float(fval)):
+                return False, f"invalid_numeric_budget_parameter: {fname} 必须为有限数值，已拒绝提交以防绕过预算护栏。"
         if estimated_next_cost <= 0:
             return True, None
         cfg, sym = self.get_config(), "$" if currency.upper() == "USD" else "¥"

@@ -149,7 +149,7 @@ function StudioApp() {
 
   useEffect(() => {
     if (isDemoMode) return applySnapshot(buildDemoSnapshot({ unauth: urlParams.get("view") === "unauth" }));
-    const app = new App({ name: "Antigravity Video Studio", version: "0.3.0" });
+    const app = new App({ name: "Antigravity Video Studio", version: "0.4.0" });
     appRef.current = app;
     app.ontoolresult = (params) => {
       const payload = parseToolPayload(params);

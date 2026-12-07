@@ -69,9 +69,9 @@ def resolve_ffmpeg_bin(name: str = "ffmpeg") -> str:
     raise FileNotFoundError(f"'{name}' binary not found. Please install FFmpeg (e.g. brew install ffmpeg).")
 
 
-@functools.lru_cache(maxsize=1)
-def detect_cjk_font_info() -> dict[str, Any]:
-    if (env_font := os.environ.get("AVT_CJK_FONT")) and Path(env_font).exists():
+@functools.lru_cache(maxsize=8)
+def _detect_cjk_font_cached(env_font: str | None) -> dict[str, Any]:
+    if env_font and Path(env_font).exists():
         return {"path": env_font, "family": Path(env_font).stem, "cjk_ready": True}
     for path, family in CJK_FONT_CANDIDATES:
         if Path(path).exists():
@@ -85,6 +85,10 @@ def detect_cjk_font_info() -> dict[str, Any]:
         except Exception:
             pass
     return {"path": None, "family": "Sans", "cjk_ready": False}
+
+
+def detect_cjk_font_info() -> dict[str, Any]:
+    return _detect_cjk_font_cached(os.environ.get("AVT_CJK_FONT"))
 
 
 def find_cjk_font_path() -> str | None:
@@ -169,8 +173,10 @@ def _text_width(draw: ImageDraw.ImageDraw, text: str, font: Any) -> int:
     return max(0, b[2] - b[0])
 
 
-@functools.lru_cache(maxsize=2048)
-def _wrap_text_cached(font_key: tuple[Any, ...], text: str, limit: int, font: Any) -> tuple[str, ...]:
+_WRAP_CACHE: dict[tuple[Any, ...], tuple[str, ...]] = {}
+
+
+def _compute_wrap_text(text: str, limit: int, font: Any) -> tuple[str, ...]:
     draw, lines = _MEASURE_DRAW, []
     for paragraph in text.split("\n"):
         if not paragraph:
@@ -205,8 +211,15 @@ def _wrap_text_cached(font_key: tuple[Any, ...], text: str, limit: int, font: An
 
 
 def wrap_text(draw: ImageDraw.ImageDraw, text: str, font: Any, max_width: int) -> list[str]:
-    fkey = (getattr(font, "path", None), getattr(font, "size", 0), getattr(font, "index", 0), id(font))
-    return list(_wrap_text_cached(fkey, str(text or ""), max(40, int(max_width)), font))
+    txt, limit = str(text or ""), max(40, int(max_width))
+    key = (getattr(font, "path", None), getattr(font, "size", 0), getattr(font, "index", 0), txt, limit)
+    if (hit := _WRAP_CACHE.get(key)) is not None:
+        return list(hit)
+    res = _compute_wrap_text(txt, limit, font)
+    if len(_WRAP_CACHE) >= 2048:
+        _WRAP_CACHE.clear()
+    _WRAP_CACHE[key] = res
+    return list(res)
 
 
 @functools.lru_cache(maxsize=2048)

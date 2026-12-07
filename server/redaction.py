@@ -15,7 +15,7 @@ _URL_SECRET_PATTERN = re.compile(
     r"(?i)([?&](?:api[_-]?key|token|access[_-]?token|secret|auth|key)=)([^&\s'\"]{4,})"
 )
 _KV_SECRET_PATTERN = re.compile(
-    r"(?i)(['\"]?(?:api[_-]?key|x-api-key|x-auth-token|authorization|client[_-]?secret|secret|access[_-]?token|refresh[_-]?token|session[_-]?token)['\"]?\s*[:=]\s*['\"]?)([A-Za-z0-9._~+/=\-]{8,})(['\"]?)"
+    r"(?i)(['\"]?(?:api[_-]?key|apikey|x-api-key|x-auth-token|authorization|client[_-]?secret|secret|access[_-]?token|refresh[_-]?token|session[_-]?token|bearer[_-]?token|auth[_-]?token|id[_-]?token|private[_-]?key|password)['\"]?\s*[:=]\s*['\"]?)([A-Za-z0-9._~+/=\-]{8,})(['\"]?)"
 )
 
 SENSITIVE_DICT_KEYS = frozenset({

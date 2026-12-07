@@ -89,6 +89,6 @@ description: >-
 | `AUTH_REQUIRED` / 401 | 调 `avt_login` 或 `open_video_studio`，提醒用户在面板配置密钥（免费动效与 `$0` 预演可继续） |
 | `REQUIRES_VISUAL_INPUT` | 先用 `avt_prepare_anchor` 绑定一张风格化角色图至 `anchor_ids`，再调 `avt_validate_storyboard` |
 | `PILOT_GATE_ACTIVE` / `paused_budget` | 首次长课改传 `pilot_only=True`；若超预算/触保底水位，先切 `draft=True` 或向用户确认后调 `avt_guardrails` |
-| `FFMPEG_NOT_FOUND` / 字体缺字 | 调 `avt_doctor` 定位缺失项并给出单行安装命令（`brew install ffmpeg`） |
+| `FFMPEG_MISSING` / 字体缺字 | 调 `avt_doctor` 定位缺失项并给出单行安装命令（`brew install ffmpeg`） |
 | 某镜画质/动作不满意 | 调 `avt_update_shot` 微调动作词 → `avt_run_shots(shot_ids=[...], force_reroll=True)`，旧 Take 自动保留 |
 | 需无缝续接动作 | 调 `avt_extract_frame(shot_id=..., action="chain_to_next")` 抽尾帧绑为下一镜首帧后重拍 |

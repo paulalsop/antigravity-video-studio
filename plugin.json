@@ -1,7 +1,7 @@
 {
   "name": "avt",
   "displayName": "Antigravity Video Studio",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Commercial AI short-video & course production MCP App plugin for Google Antigravity. Connects to aitoken.tools (USD) & cn.aitoken.tools (CNY) with zero-waste visual anchoring, Seedance 2.5 draft-to-1080p upgrades, 60fps code-driven motion cards, FFmpeg mastering with ASS/SRT subtitles, budget guardrails, and optional Colab GPU voice cloning.",
   "logo": "assets/logo.svg",
   "author": {

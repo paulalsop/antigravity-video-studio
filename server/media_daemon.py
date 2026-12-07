@@ -174,6 +174,9 @@ class MediaDaemon:
         self._realpath_cache[raw_path] = (res, now)
         return res
 
+    def _is_resolved_allowed(self, res_str: str) -> bool:
+        return res_str in self._allowed_file_strs or any(res_str == r or res_str.startswith(rp) for r, rp in self._root_prefixes)
+
     def _is_path_allowed(self, target: Path, *, raw_input: str = "") -> bool:
         if raw_input and ("\x00" in raw_input or (".." in raw_input and ".." in Path(raw_input).parts)):
             return False
@@ -181,7 +184,16 @@ class MediaDaemon:
             res_str = self._fast_realpath(os.fspath(target))
         except OSError:
             return False
-        return res_str in self._allowed_file_strs or any(res_str == r or res_str.startswith(rp) for r, rp in self._root_prefixes)
+        return self._is_resolved_allowed(res_str)
+
+    def _resolve_allowed_live(self, raw_input: str) -> Path | None:
+        if not raw_input or "\x00" in raw_input or (".." in raw_input and ".." in Path(raw_input).parts):
+            return None
+        try:
+            res_str = os.path.realpath(raw_input)
+        except OSError:
+            return None
+        return Path(res_str) if self._is_resolved_allowed(res_str) else None
 
     @property
     def origin(self) -> str:
@@ -245,11 +257,11 @@ class MediaDaemon:
                 return "/" + (parts[3] if len(parts) > 3 else ""), parse_qs(parsed.query)
 
             def _require_allowed(self, raw_p: str) -> Path | None:
-                src = Path(raw_p)
-                if not daemon._is_path_allowed(src, raw_input=raw_p) or not src.resolve().exists():
+                resolved = daemon._resolve_allowed_live(raw_p)
+                if resolved is None or not resolved.exists():
                     self._send_json(403, {"ok": False, "error": "path_not_allowed_or_missing"})
                     return None
-                return src.resolve()
+                return resolved
 
             def _send_empty(self, status: int, extra: tuple[tuple[str, str], ...] = (), *, sec: bool = True) -> None:
                 self.send_response(status)
@@ -271,10 +283,9 @@ class MediaDaemon:
                 if not raw_path:
                     return self._send_json(400, {"ok": False, "error": "missing_path"})
                 decoded = unquote(raw_path)
-                target = Path(decoded)
-                if not daemon._is_path_allowed(target, raw_input=decoded):
+                resolved = daemon._resolve_allowed_live(decoded)
+                if resolved is None:
                     return self._send_json(403, {"ok": False, "error": "path_not_allowed"})
-                resolved = target.resolve()
                 if not resolved.exists() or not resolved.is_file():
                     return self._send_json(404, {"ok": False, "error": "file_not_found"})
 
@@ -350,13 +361,13 @@ class MediaDaemon:
                 if target_mode == "ip_library" or not pdir_str:
                     dest_dir = daemon.data_dir / "uploads"
                 else:
-                    if not daemon._is_path_allowed(Path(pdir_str), raw_input=pdir_str):
+                    if (pdir_live := daemon._resolve_allowed_live(pdir_str)) is None:
                         return self._send_json(403, {"ok": False, "error": "project_dir_not_allowed"})
-                    dest_dir = Path(pdir_str).resolve() / "assets"
+                    dest_dir = pdir_live / "assets"
                 dest_dir.mkdir(parents=True, exist_ok=True)
                 safe_name = _sanitize_filename(up["filename"])
                 dest_path = (dest_dir / safe_name).resolve()
-                if dest_path.parent != dest_dir.resolve():
+                if dest_path.parent != dest_dir.resolve() or dest_path.is_symlink():
                     return self._send_json(403, {"ok": False, "error": "invalid_upload_filename"})
                 tmp_path = dest_dir / f".{safe_name}.{secrets.token_hex(4)}.tmp"
                 try:

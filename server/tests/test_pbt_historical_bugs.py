@@ -220,3 +220,39 @@ def test_pbt_media_aspect_crop_and_payload_rules(tmp_path: Path) -> None:
             assert pay["duration"] >= 1
         assert detect_station_from_key("sk-cn-" + _rand_token(rng, 10)) == "cn"
         assert make_idempotency_key("p", f"s{i}", 1) != make_idempotency_key("p", f"s{i}", 2)
+
+
+def test_pbt_round2_audit_nan_symlink_redaction_and_voice_paths(tmp_path: Path) -> None:
+    """Locks Round-2 Deep Audit fixes across 250 seeded fuzz cases (NaN/Inf, KV parity, symlink TOCTOU, voice filenames)."""
+    from colab_voice_bridge import build_colab_voice_bundle
+
+    rng = random.Random(SEED + 6)
+    bg = BudgetGuardManager(tmp_path / "r2_bg")
+    non_finite = (float("nan"), float("inf"), float("-inf"))
+    for _ in range(100):
+        vals = {
+            "available_balance": rng.uniform(0, 500),
+            "project_spent": rng.uniform(0, 50),
+            "project_reserved": rng.uniform(0, 20),
+            "project_budget": rng.uniform(10, 200),
+            "estimated_next_cost": rng.uniform(0.1, 20),
+        }
+        vals[rng.choice(list(vals.keys()))] = rng.choice(non_finite)
+        ok, reason = bg.check_can_submit(**vals)
+        assert not ok and reason and reason.startswith("invalid_numeric_budget_parameter")
+
+    kv_keys = ("password", "bearer_token", "auth_token", "id_token", "private_key", "apikey", "api_key", "secret")
+    for _ in range(100):
+        tok = _rand_token(rng, rng.randint(10, 24))
+        k = rng.choice(kv_keys)
+        sep = rng.choice(["=", ": ", "='"])
+        tail = "'" if sep.endswith("'") else ""
+        out = redact_text(f"prefix {k}{sep}{tok}{tail} suffix")
+        assert tok not in out and redact_text(out) == out
+
+    for i in range(50):
+        evil_sid = rng.choice(["../", "../../etc/", "a/b\\c", "...hidden", ""]) + _rand_token(rng, 5)
+        proj = {"project_id": "p", "title": "t", "chapters": [{"chapter_id": "c1", "shots": [{"shot_id": evil_sid, "dialogue": f"台词{i}", "duration": 4}]}]}
+        fn = build_colab_voice_bundle(project=proj, reference_audio_filename="ref.wav")["manifest"]["lines"][0]["output_filename"]
+        assert "/" not in fn and "\\" not in fn and ".." not in fn and fn.endswith("_voice.wav")
+

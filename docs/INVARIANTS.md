@@ -1,6 +1,6 @@
 # Antigravity Video Studio (`avt`) — Formal Invariants Specification
 
-本规格文档与 [`server/invariants.py`](../server/invariants.py) 及 [`server/tests/test_invariants_formal.py`](../server/tests/test_invariants_formal.py) 三方同源，定义了 `AVT` 全链路 28 条可执行形式化不变量（`INV-001` ~ `INV-028`）。
+本规格文档与 [`server/invariants.py`](../server/invariants.py) 及 [`server/tests/test_invariants_formal.py`](../server/tests/test_invariants_formal.py) 三方同源，定义了 `AVT` 全链路 32 条可执行形式化不变量（`INV-001` ~ `INV-032`）。
 
 ---
 
@@ -61,3 +61,7 @@
 | **INV-026** | Self-Healing Structured Error Contract | $d = \text{classify}(e).\text{to\_response\_dict}() \implies d[\text{ok}] = \text{False} \land \{\text{error\_code},\text{message},\text{error},\text{retryable},\text{fix\_hint},\text{next\_action}\} \subseteq \text{keys}(d)$ | AI Agent 无法判断可否重试与下一步修复动作 | `errors.classify_exception` |
 | **INV-027** | Zero Secret Leakage in Domain Errors | $\text{secret} \notin \text{str}(\text{AVTError}/\text{AiTokenError}) \land \text{secret} \notin \text{dict}$ | 上游错误响应把 API Key 原样回传给模型或 UI | `errors.AVTError`, `aitoken_client.AiTokenError` |
 | **INV-028** | SKILL.md <-> MCP Model-Visible Tool Parity | $\text{Tools}(\texttt{SKILL.md}) \subseteq \text{ModelVisibleTools}(\text{AVTStudioApp}) \land |\text{lines}(\texttt{SKILL.md})| \le 150$ | Skill 引导 AI 调用不存在或 UI 私有工具导致调用失败 | `avt_server.AVTStudioApp.build_tool_list` |
+| **INV-029** | Non-Finite Float Budget Guard Fail-Closed | $\exists x \in \{\text{bal},\text{spent},\text{res},\text{cap},\text{next}\}: \neg\text{isfinite}(x) \implies \text{blocked}(\texttt{invalid\_numeric\_budget\_parameter})$ | `NaN`/`Inf` 浮点比较恒为 `False` 绕过余额保底与工程预算护栏 | `budget_guard.BudgetGuardManager.check_can_submit` |
+| **INV-030** | Live Symlink-Swap TOCTOU Resistance & Output Containment | $\text{symlink\_swap}(\text{inside} \to \text{outside}) \implies \text{\_resolve\_allowed\_live} = \text{None};\ \text{outside output\_path} \implies \texttt{PATH\_NOT\_ALLOWED}$ | 0.5s 缓存窗口内符号链接替换读取宿主机文件或写穿工程根目录 | `media_daemon.MediaDaemon._resolve_allowed_live`, `avt_server.AVTStudioApp` |
+| **INV-031** | Text vs Dict Secret Redaction Parity | $\forall k \in \{\text{password},\text{bearer\_token},\text{auth\_token},\text{id\_token},\text{private\_key},\text{apikey}\}: s \notin \text{redact\_text}(k\texttt{=}s)$ | 日志/异常堆栈泄露密码或非 `sk-` 令牌 | `redaction.redact_text` |
+| **INV-032** | Colab Voice Filename Sanitization & Version Parity | $\text{output\_filename} \cap \{/, \texttt{..}\} = \emptyset \land \text{version}(\text{plugin/ui/server/pyproject})$ 全仓一致 | 恶意 `shot_id` 在 Colab 批处理脚本中路径穿越或前后端版本漂移 | `colab_voice_bridge.build_colab_voice_bundle` |
