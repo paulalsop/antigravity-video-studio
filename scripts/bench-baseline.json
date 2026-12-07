@@ -1,0 +1,77 @@
+{
+  "recorded_at": "2026-12-07T06:28:38.386Z",
+  "benchmarks": [
+    {
+      "name": "motion_font_fit_60fps",
+      "ops": 3000,
+      "total_ms": 5398.684,
+      "us_per_op": 1799.561,
+      "ops_per_sec": 555.7,
+      "check": "22a0ea2bdeb914ed"
+    },
+    {
+      "name": "motion_wrap_text_60fps",
+      "ops": 1200,
+      "total_ms": 3262.393,
+      "us_per_op": 2718.661,
+      "ops_per_sec": 367.8,
+      "check": "c80012c21e90c1cb"
+    },
+    {
+      "name": "composer_paginate_subtitles",
+      "ops": 160,
+      "total_ms": 9.498,
+      "us_per_op": 59.361,
+      "ops_per_sec": 16846.2,
+      "check": "1b84fffeb1a7f8b2"
+    },
+    {
+      "name": "budget_estimate_course_catalog",
+      "ops": 1500,
+      "total_ms": 32.434,
+      "us_per_op": 21.623,
+      "ops_per_sec": 46247.7,
+      "check": "34a48a38e66e5d26"
+    },
+    {
+      "name": "project_reorder_shots_large",
+      "ops": 5,
+      "total_ms": 56.568,
+      "us_per_op": 11313.608,
+      "ops_per_sec": 88.4,
+      "check": "6c22c8276726fbb2"
+    },
+    {
+      "name": "redaction_scrub_studio_snapshot",
+      "ops": 200,
+      "total_ms": 145.746,
+      "us_per_op": 728.731,
+      "ops_per_sec": 1372.2,
+      "check": "68c2c7946bea645e"
+    },
+    {
+      "name": "composer_ffmpeg_filter_probe",
+      "ops": 20,
+      "total_ms": 440.195,
+      "us_per_op": 22009.729,
+      "ops_per_sec": 45.4,
+      "check": "637a49143b84bc22"
+    },
+    {
+      "name": "media_daemon_path_acl_check",
+      "ops": 4000,
+      "total_ms": 61.41,
+      "us_per_op": 15.353,
+      "ops_per_sec": 65135.4,
+      "check": "48a8053ea4dac5d0"
+    },
+    {
+      "name": "project_enrich_urls_clone",
+      "ops": 100,
+      "total_ms": 783.796,
+      "us_per_op": 7837.964,
+      "ops_per_sec": 127.6,
+      "check": "7f701812353412fe"
+    }
+  ]
+}
