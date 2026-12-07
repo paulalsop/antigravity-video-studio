@@ -1,15 +1,7 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { GuardrailsConfig, QuotaInfo, Shot, VideoProject } from "../types";
-import {
-  IconAlert,
-  IconCheck,
-  IconChevronDown,
-  IconChevronUp,
-  IconImage,
-  IconMic,
-  IconRotateCcw,
-  IconSend,
-} from "./Icons";
+import { IconAlert, IconCheck, IconChevronDown, IconChevronUp, IconImage, IconMic, IconRotateCcw, IconSend } from "./Icons";
+import { FieldHead, shotCode, ToggleSwitch } from "./shared";
 
 interface PromptInspectorProps {
   project: VideoProject;
@@ -31,14 +23,10 @@ const STYLE_PRESETS: Record<string, string[]> = {
 };
 
 const MOTION_TEMPLATES = [
-  { id: "formula_steps", label: "公式分步板书" },
-  { id: "concept_diagram", label: "知识图谱卡片" },
-  { id: "quiz_recap", label: "互动问答与口诀" },
-  { id: "spec_callout", label: "卖点参数飞入" },
-  { id: "price_cta", label: "价格对比 CTA" },
-  { id: "cinematic_title", label: "宽银幕章节卡" },
-  { id: "animatic_card", label: "分镜预演卡片" },
-];
+  ["formula_steps", "公式分步板书"], ["concept_diagram", "知识图谱卡片"], ["quiz_recap", "互动问答与口诀"],
+  ["spec_callout", "卖点参数飞入"], ["price_cta", "价格对比 CTA"], ["cinematic_title", "宽银幕章节卡"],
+  ["animatic_card", "分镜预演卡片"],
+] as const;
 
 const MODEL_RATES_CNY: Record<string, { draft: number; hd720: number; hd1080: number }> = {
   "seedance-2.5": { draft: 0.025, hd720: 0.072, hd1080: 0.105 },
@@ -46,376 +34,192 @@ const MODEL_RATES_CNY: Record<string, { draft: number; hd720: number; hd1080: nu
   "seedance-flash": { draft: 0.015, hd720: 0.036, hd1080: 0.055 },
   "wan-3.0": { draft: 0.022, hd720: 0.06, hd1080: 0.095 },
 };
+const MODELS = Object.keys(MODEL_RATES_CNY);
 
-function computeSpeechPace(
-  dialogue: string,
-  durationSec: number
-): { rate: number; label: string; tone: "ok" | "warn" } | null {
+interface DraftForm {
+  anchorIds: string[]; actionPrompt: string; styleTags: string[]; camera: string; lighting: string;
+  dialogue: string; sfxPrompt: string; model: string; draftMode: boolean; noTextLock: boolean;
+  rawPrompt: string; motionTemplate: string; motionJson: string;
+}
+
+function fromShot(shot: Shot | null): DraftForm {
+  return {
+    anchorIds: shot?.anchor_ids || [], actionPrompt: shot?.action_prompt || "",
+    styleTags: shot?.style_tags || [], camera: shot?.camera || "", lighting: shot?.lighting || "",
+    dialogue: shot?.dialogue || "", sfxPrompt: shot?.sfx_prompt || "", model: shot?.model || "seedance-2.5",
+    draftMode: Boolean(shot?.draft), noTextLock: shot?.no_embedded_text !== false,
+    rawPrompt: shot?.custom_prompt_override || shot?.compiled_prompt || "",
+    motionTemplate: shot?.motion_template || "formula_steps",
+    motionJson: JSON.stringify(shot?.motion_payload || {}, null, 2),
+  };
+}
+
+function computeSpeechPace(dialogue: string, durationSec: number): { rate: number; label: string; tone: "ok" | "warn" } | null {
   const cleaned = dialogue.replace(/[\s，。！？、；：""''（）()【】\[\]—…,.!?;:·]/g, "");
   if (!cleaned || durationSec <= 0) return null;
-  const cjkChars = (cleaned.match(/[\u4e00-\u9fff]/g) || []).length;
-  // Digits & English words count approximately as spoken syllables (e.g. "35" -> 3 chars, "AI" -> 2)
+  const cjk = (cleaned.match(/[\u4e00-\u9fff]/g) || []).length;
   const rest = cleaned.replace(/[\u4e00-\u9fff]/g, " ");
-  const digitChars = (rest.match(/[0-9]/g) || []).length;
-  const wordTokens = (rest.match(/[A-Za-z]+/g) || []).length;
-  const effectiveChars = cjkChars + Math.round(digitChars * 1.4) + wordTokens * 2;
-  const rate = Math.round((effectiveChars / durationSec) * 10) / 10;
-  if (rate > 5.0) return { rate, label: "偏快", tone: "warn" };
-  if (rate < 2.2) return { rate, label: "偏慢", tone: "warn" };
-  return { rate, label: "舒适", tone: "ok" };
+  const digits = (rest.match(/[0-9]/g) || []).length;
+  const words = (rest.match(/[A-Za-z]+/g) || []).length;
+  const rate = Math.round(((cjk + Math.round(digits * 1.4) + words * 2) / durationSec) * 10) / 10;
+  return rate > 5.0 ? { rate, label: "偏快", tone: "warn" } : rate < 2.2 ? { rate, label: "偏慢", tone: "warn" } : { rate, label: "舒适", tone: "ok" };
 }
 
 export function PromptInspector({
-  project,
-  shot,
-  currencySymbol,
-  currency,
-  quota,
-  guardrails,
-  busyAction,
-  onSaveShot,
-  onRerollShot,
-  onAttachToChat,
+  project, shot, currencySymbol, currency, quota, guardrails, busyAction, onSaveShot, onRerollShot, onAttachToChat,
 }: PromptInspectorProps) {
   const [viewMode, setViewMode] = useState<"card" | "source">("card");
-  const [anchorIds, setAnchorIds] = useState<string[]>([]);
-  const [actionPrompt, setActionPrompt] = useState("");
-  const [styleTags, setStyleTags] = useState<string[]>([]);
-  const [camera, setCamera] = useState("");
-  const [lighting, setLighting] = useState("");
-  const [dialogue, setDialogue] = useState("");
-  const [sfxPrompt, setSfxPrompt] = useState("");
-  const [model, setModel] = useState("seedance-2.5");
-  const [draftMode, setDraftMode] = useState(true);
-  const [noTextLock, setNoTextLock] = useState(true);
-  const [rawPrompt, setRawPrompt] = useState("");
-  const [motionTemplate, setMotionTemplate] = useState("formula_steps");
-  const [motionJson, setMotionJson] = useState("{}");
+  const [form, setForm] = useState<DraftForm>(() => fromShot(shot));
   const [showAdvanced, setShowAdvanced] = useState(false);
 
-  useEffect(() => {
-    if (!shot) return;
-    setAnchorIds(shot.anchor_ids || []);
-    setActionPrompt(shot.action_prompt || "");
-    setStyleTags(shot.style_tags || []);
-    setCamera(shot.camera || "");
-    setLighting(shot.lighting || "");
-    setDialogue(shot.dialogue || "");
-    setSfxPrompt(shot.sfx_prompt || "");
-    setModel(shot.model || "seedance-2.5");
-    setDraftMode(Boolean(shot.draft));
-    setNoTextLock(shot.no_embedded_text !== false);
-    setRawPrompt(shot.custom_prompt_override || shot.compiled_prompt || "");
-    setMotionTemplate(shot.motion_template || "formula_steps");
-    setMotionJson(JSON.stringify(shot.motion_payload || {}, null, 2));
-  }, [shot?.shot_id]);
+  useEffect(() => { if (shot) setForm(fromShot(shot)); }, [shot?.shot_id]);
 
-  const pace = useMemo(
-    () => computeSpeechPace(dialogue, shot?.duration || 0),
-    [dialogue, shot?.duration]
-  );
+  const patch = <K extends keyof DraftForm>(key: K, val: DraftForm[K]) => setForm((prev) => ({ ...prev, [key]: val }));
+  const toggleIn = (key: "anchorIds" | "styleTags", item: string) =>
+    setForm((prev) => ({ ...prev, [key]: prev[key].includes(item) ? prev[key].filter((x) => x !== item) : [...prev[key], item] }));
+
+  const pace = useMemo(() => computeSpeechPace(form.dialogue, shot?.duration || 0), [form.dialogue, shot?.duration]);
 
   if (!shot) {
     return (
       <aside class="col-right">
-        <div class="insp-header">
-          <div class="insp-heading">镜头精修</div>
-        </div>
+        <div class="insp-header"><div class="insp-heading">镜头精修</div></div>
         <div class="empty-note">在时间线中点选任意镜头以编辑参考锚点、画面动作、配音字幕与生成规格。</div>
       </aside>
     );
   }
 
-  const toggleAnchor = (aid: string) => {
-    setAnchorIds((prev) => (prev.includes(aid) ? prev.filter((x) => x !== aid) : [...prev, aid]));
-  };
-
-  const toggleStyle = (tag: string) => {
-    setStyleTags((prev) => (prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag]));
-  };
-
   const collectUpdates = (): Record<string, unknown> => {
     const base: Record<string, unknown> = {
-      anchor_ids: anchorIds,
-      action_prompt: actionPrompt,
-      style_tags: styleTags,
-      camera,
-      lighting,
-      dialogue,
-      sfx_prompt: sfxPrompt,
-      model,
-      draft: draftMode,
-      no_embedded_text: noTextLock,
+      anchor_ids: form.anchorIds, action_prompt: form.actionPrompt, style_tags: form.styleTags,
+      camera: form.camera, lighting: form.lighting, dialogue: form.dialogue, sfx_prompt: form.sfxPrompt,
+      model: form.model, draft: form.draftMode, no_embedded_text: form.noTextLock,
     };
-    if (viewMode === "source" && rawPrompt.trim() && rawPrompt.trim() !== (shot.compiled_prompt || "").trim()) {
-      base.custom_prompt_override = rawPrompt.trim();
+    if (viewMode === "source" && form.rawPrompt.trim() && form.rawPrompt.trim() !== (shot.compiled_prompt || "").trim()) {
+      base.custom_prompt_override = form.rawPrompt.trim();
     } else if (viewMode === "card") {
       base.custom_prompt_override = null;
     }
     if (shot.kind === "motion_card") {
-      base.motion_template = motionTemplate;
-      try {
-        base.motion_payload = JSON.parse(motionJson);
-      } catch {
-        // Keep previous payload while typing invalid JSON
-      }
+      base.motion_template = form.motionTemplate;
+      try { base.motion_payload = JSON.parse(form.motionJson); } catch { /* ignore incomplete json */ }
     }
     return base;
   };
 
   const trackStyles = STYLE_PRESETS[project.track] || STYLE_PRESETS.education;
-
-  const rateSpec = MODEL_RATES_CNY[model] || MODEL_RATES_CNY["seedance-2.5"];
-  const rateCny = draftMode ? rateSpec.draft : shot.resolution === "1080p" ? rateSpec.hd1080 : rateSpec.hd720;
+  const spec = MODEL_RATES_CNY[form.model] || MODEL_RATES_CNY["seedance-2.5"];
+  const rateCny = form.draftMode ? spec.draft : shot.resolution === "1080p" ? spec.hd1080 : spec.hd720;
   const effRate = currency === "USD" ? rateCny / 7.0 : rateCny;
   const nextCostNum = shot.kind === "motion_card" ? 0 : Math.round(effRate * (shot.duration || 5) * 100) / 100;
   const estReroll = nextCostNum === 0 ? "免费" : `${currencySymbol}${nextCostNum.toFixed(2)}`;
-
-  const budgetCap =
-    project.budget_limit ||
-    (currency === "USD" ? guardrails?.default_project_budget_usd : guardrails?.default_project_budget_cny) ||
-    20;
+  const budgetCap = project.budget_limit || (currency === "USD" ? guardrails?.default_project_budget_usd : guardrails?.default_project_budget_cny) || 20;
   const projectedSpent = (project.charged_amount || 0) + (project.reserved_amount || 0) + nextCostNum;
   const exceedsBudget = nextCostNum > 0 && projectedSpent > budgetCap;
-
-  const balanceFloor =
-    currency === "USD" ? guardrails?.min_balance_floor_usd ?? null : guardrails?.min_balance_floor_cny ?? null;
-  const exceedsFloor =
-    nextCostNum > 0 &&
-    quota !== null &&
-    balanceFloor !== null &&
-    quota.available_balance - nextCostNum < balanceFloor;
-
-  const shotCodeStr = `S${String(shot.index).padStart(2, "0")}`;
+  const balanceFloor = currency === "USD" ? guardrails?.min_balance_floor_usd ?? null : guardrails?.min_balance_floor_cny ?? null;
+  const exceedsFloor = nextCostNum > 0 && quota !== null && balanceFloor !== null && quota.available_balance - nextCostNum < balanceFloor;
 
   return (
     <aside class="col-right">
       <div class="insp-header">
         <div class="insp-heading">
-          <span class="mono" style={{ color: "var(--accent)" }}>
-            {shotCodeStr}
-          </span>
+          <span class="mono" style={{ color: "var(--accent)" }}>{shotCode(shot)}</span>
           <span>镜头精修</span>
         </div>
         <div class="mode-switch">
-          <button
-            class={`mode-switch-btn ${viewMode === "card" ? "active" : ""}`}
-            onClick={() => setViewMode("card")}
-          >
-            参数
-          </button>
-          <button
-            class={`mode-switch-btn ${viewMode === "source" ? "active" : ""}`}
-            onClick={() => setViewMode("source")}
-          >
-            源码
-          </button>
+          {([["card", "参数"], ["source", "源码"]] as const).map(([m, lbl]) => (
+            <button key={m} class={`mode-switch-btn ${viewMode === m ? "active" : ""}`} onClick={() => setViewMode(m)}>{lbl}</button>
+          ))}
         </div>
       </div>
 
       <div class="insp-scroll">
         {viewMode === "source" ? (
           <div class="insp-section" style={{ flex: 1 }}>
-            <div class="field-head">
-              <span class="field-label">Prompt 源码</span>
-              <button class="btn-link" onClick={() => setRawPrompt(shot.compiled_prompt || "")}>
-                恢复自动合成
-              </button>
-            </div>
-            <textarea
-              class="studio-textarea mono"
-              rows={14}
-              value={rawPrompt}
-              onInput={(e) => setRawPrompt((e.currentTarget as HTMLTextAreaElement).value)}
-            />
+            <FieldHead label="Prompt 源码" meta={<button class="btn-link" onClick={() => patch("rawPrompt", shot.compiled_prompt || "")}>恢复自动合成</button>} />
+            <textarea class="studio-textarea mono" rows={14} value={form.rawPrompt} onInput={(e) => patch("rawPrompt", (e.currentTarget as HTMLTextAreaElement).value)} />
             <span class="field-meta">保存源码后将覆盖结构化参数；切回「参数」保存则恢复自动合成。</span>
           </div>
         ) : (
           <>
-            {/* 1. Reference Anchors */}
             <div class="insp-section">
-              <div class="field-head">
-                <span class="field-label">参考锚点</span>
-                <span class="field-meta mono">{shot.mode}</span>
-              </div>
+              <FieldHead label="参考锚点" meta={<span class="field-meta mono">{shot.mode}</span>} />
               <div class="chip-list">
                 {project.anchors.length === 0 ? (
                   <span class="field-meta">尚未添加素材，可在左栏拖入图片或录音</span>
-                ) : (
-                  project.anchors.map((anc) => {
-                    const isBound = anchorIds.includes(anc.anchor_id);
-                    const isVoice = anc.asset_type === "audio";
-                    return (
-                      <button
-                        key={anc.anchor_id}
-                        class={`anchor-toggle ${isBound ? "bound" : ""}`}
-                        onClick={() => toggleAnchor(anc.anchor_id)}
-                        title={anc.name}
-                      >
-                        <span class={`dot ${isBound ? "ok" : ""}`} />
-                        {isVoice ? <IconMic size={11} /> : <IconImage size={11} />}
-                        <span class="anchor-toggle-name">{anc.name}</span>
-                      </button>
-                    );
-                  })
-                )}
+                ) : project.anchors.map((anc) => {
+                  const isBound = form.anchorIds.includes(anc.anchor_id);
+                  return (
+                    <button key={anc.anchor_id} class={`anchor-toggle ${isBound ? "bound" : ""}`} onClick={() => toggleIn("anchorIds", anc.anchor_id)} title={anc.name}>
+                      <span class={`dot ${isBound ? "ok" : ""}`} />
+                      {anc.asset_type === "audio" ? <IconMic size={11} /> : <IconImage size={11} />}
+                      <span class="anchor-toggle-name">{anc.name}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
             {shot.kind === "motion_card" ? (
               <div class="insp-section">
-                <div class="field-head">
-                  <span class="field-label">动效模板</span>
-                  <span class="field-meta mono">60fps · 免费</span>
-                </div>
-                <select
-                  class="studio-select"
-                  value={motionTemplate}
-                  onChange={(e) => setMotionTemplate((e.currentTarget as HTMLSelectElement).value)}
-                >
-                  {MOTION_TEMPLATES.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
+                <FieldHead label="动效模板" meta={<span class="field-meta mono">60fps · 免费</span>} />
+                <select class="studio-select" value={form.motionTemplate} onChange={(e) => patch("motionTemplate", (e.currentTarget as HTMLSelectElement).value)}>
+                  {MOTION_TEMPLATES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                 </select>
-                <textarea
-                  class="studio-textarea mono"
-                  rows={6}
-                  value={motionJson}
-                  onInput={(e) => setMotionJson((e.currentTarget as HTMLTextAreaElement).value)}
-                />
+                <textarea class="studio-textarea mono" rows={6} value={form.motionJson} onInput={(e) => patch("motionJson", (e.currentTarget as HTMLTextAreaElement).value)} />
               </div>
             ) : (
               <>
-                {/* 2. Scene Action */}
                 <div class="insp-section">
-                  <div class="field-head">
-                    <span class="field-label">画面动作</span>
-                    <span class="field-meta mono">{Math.round(shot.duration)}s</span>
-                  </div>
-                  <textarea
-                    class="studio-textarea"
-                    rows={3}
-                    value={actionPrompt}
-                    onInput={(e) => setActionPrompt((e.currentTarget as HTMLTextAreaElement).value)}
-                    placeholder="描述主体动作起止与物理细节..."
-                  />
+                  <FieldHead label="画面动作" meta={<span class="field-meta mono">{Math.round(shot.duration)}s</span>} />
+                  <textarea class="studio-textarea" rows={3} value={form.actionPrompt} onInput={(e) => patch("actionPrompt", (e.currentTarget as HTMLTextAreaElement).value)} placeholder="描述主体动作起止与物理细节..." />
                 </div>
 
-                {/* 3. Style & Camera */}
                 <div class="insp-section">
-                  <div class="field-head">
-                    <span class="field-label">风格与运镜</span>
-                  </div>
+                  <FieldHead label="风格与运镜" />
                   <div class="chip-list">
                     {trackStyles.map((tag) => (
-                      <button
-                        key={tag}
-                        class={`tag-btn ${styleTags.includes(tag) ? "on" : ""}`}
-                        onClick={() => toggleStyle(tag)}
-                      >
-                        {tag}
-                      </button>
+                      <button key={tag} class={`tag-btn ${form.styleTags.includes(tag) ? "on" : ""}`} onClick={() => toggleIn("styleTags", tag)}>{tag}</button>
                     ))}
                   </div>
                   <div class="two-col-grid">
-                    <input
-                      class="studio-input"
-                      value={camera}
-                      onInput={(e) => setCamera((e.currentTarget as HTMLInputElement).value)}
-                      placeholder="景别运镜"
-                    />
-                    <input
-                      class="studio-input"
-                      value={lighting}
-                      onInput={(e) => setLighting((e.currentTarget as HTMLInputElement).value)}
-                      placeholder="光影氛围"
-                    />
+                    <input class="studio-input" value={form.camera} onInput={(e) => patch("camera", (e.currentTarget as HTMLInputElement).value)} placeholder="景别运镜" />
+                    <input class="studio-input" value={form.lighting} onInput={(e) => patch("lighting", (e.currentTarget as HTMLInputElement).value)} placeholder="光影氛围" />
                   </div>
                 </div>
               </>
             )}
 
-            {/* 4. Voiceover & Synced Subtitles with Live Speech Pace Indicator */}
             <div class="insp-section">
-              <div class="field-head">
-                <span class="field-label">配音与字幕</span>
-                {pace && (
+              <FieldHead
+                label="配音与字幕"
+                meta={pace && (
                   <span class="field-meta mono" title="理想中文口播语速为 3.8–4.5 字/秒">
                     <span class={`dot ${pace.tone}`} />
-                    <span>
-                      {pace.rate.toFixed(1)} 字/秒 · {pace.label}
-                    </span>
+                    <span>{pace.rate.toFixed(1)} 字/秒 · {pace.label}</span>
                   </span>
                 )}
-              </div>
-              <textarea
-                class="studio-textarea"
-                rows={2}
-                value={dialogue}
-                onInput={(e) => setDialogue((e.currentTarget as HTMLTextAreaElement).value)}
-                placeholder="输入台词，自动同步配音与外挂字幕..."
               />
+              <textarea class="studio-textarea" rows={2} value={form.dialogue} onInput={(e) => patch("dialogue", (e.currentTarget as HTMLTextAreaElement).value)} placeholder="输入台词，自动同步配音与外挂字幕..." />
             </div>
 
-            {/* 5. Generation Spec + Collapsible Advanced */}
             {shot.kind === "ai_video" && (
               <div class="insp-section">
-                <div class="field-head">
-                  <span class="field-label">生成规格</span>
-                  <span class="field-meta mono">{draftMode ? "480p" : shot.resolution}</span>
-                </div>
-
+                <FieldHead label="生成规格" meta={<span class="field-meta mono">{form.draftMode ? "480p" : shot.resolution}</span>} />
                 <div class="spec-row">
-                  <select
-                    class="studio-select"
-                    value={model}
-                    onChange={(e) => setModel((e.currentTarget as HTMLSelectElement).value)}
-                  >
-                    <option value="seedance-2.5">seedance-2.5</option>
-                    <option value="seedance-2.0">seedance-2.0</option>
-                    <option value="seedance-flash">seedance-flash</option>
-                    <option value="wan-3.0">wan-3.0</option>
+                  <select class="studio-select" value={form.model} onChange={(e) => patch("model", (e.currentTarget as HTMLSelectElement).value)}>
+                    {MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
                   </select>
-
-                  <label class="toggle-label" onClick={(e) => { e.preventDefault(); setDraftMode((v) => !v); }}>
-                    <span class={`toggle-switch ${draftMode ? "on" : ""}`} role="switch" aria-checked={draftMode} />
-                    <span>480p 样片</span>
-                  </label>
+                  <ToggleSwitch checked={form.draftMode} onToggle={() => patch("draftMode", !form.draftMode)} label="480p 样片" rowClass="toggle-label" labelFirst={false} />
                 </div>
-
-                <button
-                  class="disclosure-btn"
-                  onClick={() => setShowAdvanced((v) => !v)}
-                  aria-expanded={showAdvanced}
-                >
+                <button class="disclosure-btn" onClick={() => setShowAdvanced((v) => !v)} aria-expanded={showAdvanced}>
                   <span>高级与防错</span>
                   {showAdvanced ? <IconChevronUp size={13} /> : <IconChevronDown size={13} />}
                 </button>
-
                 {showAdvanced && (
                   <div class="advanced-body">
-                    <label
-                      class="check-row"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        setNoTextLock((v) => !v);
-                      }}
-                    >
-                      <span>禁止画面生成内嵌文字与水印</span>
-                      <span
-                        class={`toggle-switch ${noTextLock ? "on" : ""}`}
-                        role="switch"
-                        aria-checked={noTextLock}
-                      />
-                    </label>
-                    <input
-                      class="studio-input"
-                      value={sfxPrompt}
-                      onInput={(e) => setSfxPrompt((e.currentTarget as HTMLInputElement).value)}
-                      placeholder="环境音效与配乐描述"
-                    />
+                    <ToggleSwitch checked={form.noTextLock} onToggle={() => patch("noTextLock", !form.noTextLock)} label="禁止画面生成内嵌文字与水印" />
+                    <input class="studio-input" value={form.sfxPrompt} onInput={(e) => patch("sfxPrompt", (e.currentTarget as HTMLInputElement).value)} placeholder="环境音效与配乐描述" />
                   </div>
                 )}
               </div>
@@ -424,16 +228,11 @@ export function PromptInspector({
         )}
       </div>
 
-      {/* Pinned Footer: Cost Readout + Actions */}
       <div class="insp-footer">
         <div class="cost-line mono">
-          <span>
-            预计 <strong>{estReroll}</strong>
-          </span>
+          <span>预计 <strong>{estReroll}</strong></span>
           <span style={{ color: exceedsBudget || exceedsFloor ? "var(--dot-err)" : "var(--text-tertiary)" }}>
-            累计 {currencySymbol}
-            {projectedSpent.toFixed(2)} / {currencySymbol}
-            {budgetCap.toFixed(0)}
+            累计 {currencySymbol}{projectedSpent.toFixed(2)} / {currencySymbol}{budgetCap.toFixed(0)}
           </span>
         </div>
 
@@ -445,35 +244,17 @@ export function PromptInspector({
         )}
 
         <div class="insp-actions-top">
-          <button
-            class="btn-subtle"
-            disabled={busyAction !== null}
-            onClick={() => onSaveShot(shot.shot_id, collectUpdates())}
-          >
-            <IconCheck size={13} />
-            <span>保存</span>
+          <button class="btn-subtle" disabled={busyAction !== null} onClick={() => onSaveShot(shot.shot_id, collectUpdates())}>
+            <IconCheck size={13} /><span>保存</span>
           </button>
-          <button
-            class="btn-subtle"
-            onClick={() => onAttachToChat(shot, collectUpdates())}
-            title="将本镜改动打包为结构化修改单发给 AI"
-          >
-            <IconSend size={12} />
-            <span>发指令给 AI</span>
+          <button class="btn-subtle" onClick={() => onAttachToChat(shot, collectUpdates())} title="将本镜改动打包为结构化修改单发给 AI">
+            <IconSend size={12} /><span>发指令给 AI</span>
           </button>
         </div>
 
-        <button
-          class="btn-neutral-cta"
-          disabled={busyAction !== null}
-          onClick={() => onRerollShot(shot.shot_id, collectUpdates(), draftMode)}
-        >
+        <button class="btn-neutral-cta" disabled={busyAction !== null} onClick={() => onRerollShot(shot.shot_id, collectUpdates(), form.draftMode)}>
           <IconRotateCcw size={13} />
-          <span>
-            {busyAction === `reroll:${shot.shot_id}`
-              ? "渲染中..."
-              : `${shot.kind === "motion_card" ? "重绘动效" : "重拍新 Take"} · ${estReroll}`}
-          </span>
+          <span>{busyAction === `reroll:${shot.shot_id}` ? "渲染中..." : `${shot.kind === "motion_card" ? "重绘动效" : "重拍新 Take"} · ${estReroll}`}</span>
         </button>
       </div>
     </aside>
