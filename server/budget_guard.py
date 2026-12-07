@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -74,6 +74,19 @@ class BudgetGuardConfig:
         )
 
 
+def _index_models_catalog(models_catalog: list[dict[str, Any]] | None) -> dict[str, dict[str, Any]] | None:
+    if not models_catalog:
+        return None
+    index: dict[str, dict[str, Any]] = {}
+    for item in models_catalog:
+        mid = str(item.get("id", "")).lower()
+        if mid and mid not in index:
+            pricing = item.get("pricing")
+            if isinstance(pricing, dict):
+                index[mid] = pricing
+    return index
+
+
 def _lookup_rate_per_second(
     model: str,
     resolution: str,
@@ -81,28 +94,36 @@ def _lookup_rate_per_second(
     draft: bool = False,
     currency: str = "CNY",
     models_catalog: list[dict[str, Any]] | None = None,
+    catalog_index: dict[str, dict[str, Any]] | None = None,
 ) -> float:
     eff_res = "480p" if draft else (resolution or "720p").lower()
     m_low = (model or "seedance-2.5").lower()
 
-    if models_catalog:
+    pricing = None
+    if catalog_index is not None:
+        pricing = catalog_index.get(m_low)
+    elif models_catalog:
         for item in models_catalog:
             if str(item.get("id", "")).lower() == m_low:
-                pricing = item.get("pricing") or {}
-                if isinstance(pricing, dict):
-                    res_key = f"{eff_res}_per_second"
-                    if res_key in pricing and pricing[res_key] is not None:
-                        return float(pricing[res_key])
-                    per_res = pricing.get("per_second_by_resolution") or pricing.get("resolutions") or {}
-                    if isinstance(per_res, dict) and eff_res in per_res:
-                        return float(per_res[eff_res])
-                    if "per_second" in pricing and pricing["per_second"] is not None:
-                        base = float(pricing["per_second"])
-                        if eff_res == "480p":
-                            return base * 0.35
-                        if eff_res == "1080p":
-                            return base * 1.45
-                        return base
+                p = item.get("pricing")
+                if isinstance(p, dict):
+                    pricing = p
+                break
+
+    if pricing:
+        res_key = f"{eff_res}_per_second"
+        if res_key in pricing and pricing[res_key] is not None:
+            return float(pricing[res_key])
+        per_res = pricing.get("per_second_by_resolution") or pricing.get("resolutions") or {}
+        if isinstance(per_res, dict) and eff_res in per_res:
+            return float(per_res[eff_res])
+        if "per_second" in pricing and pricing["per_second"] is not None:
+            base = float(pricing["per_second"])
+            if eff_res == "480p":
+                return base * 0.35
+            if eff_res == "1080p":
+                return base * 1.45
+            return base
 
     rate_cny = DEFAULT_PER_SECOND_CNY.get((m_low, eff_res))
     if rate_cny is None:
@@ -192,7 +213,7 @@ class BudgetGuardManager:
 
     def get_config(self) -> BudgetGuardConfig:
         with self._lock:
-            return BudgetGuardConfig.from_dict(self._config.to_dict())
+            return replace(self._config)
 
     def update_config(
         self,
@@ -246,6 +267,7 @@ class BudgetGuardManager:
         *,
         currency: str = "CNY",
         models_catalog: list[dict[str, Any]] | None = None,
+        catalog_index: dict[str, dict[str, Any]] | None = None,
         override_draft: bool | None = None,
         override_resolution: str | None = None,
     ) -> float:
@@ -261,6 +283,7 @@ class BudgetGuardManager:
             draft=draft,
             currency=currency,
             models_catalog=models_catalog,
+            catalog_index=catalog_index,
         )
         return round(rate * duration, 2)
 
@@ -271,8 +294,20 @@ class BudgetGuardManager:
         currency: str = "CNY",
         models_catalog: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """Build a transparent cost breakdown (by chapter & shot, draft vs 1080p comparison)."""
-        symbol = "$" if currency.upper() == "USD" else "¥"
+        """Build a transparent cost breakdown (by chapter & shot, draft vs 1080p comparison) in O(M + S)."""
+        cur_upper = currency.upper()
+        symbol = "$" if cur_upper == "USD" else "¥"
+        cat_index = _index_models_catalog(models_catalog)
+        rate_cache: dict[tuple[str, str, bool], float] = {}
+
+        def _rate(model: str, res: str, draft: bool) -> float:
+            key = (model, res, draft)
+            val = rate_cache.get(key)
+            if val is None:
+                val = _lookup_rate_per_second(model, res, draft=draft, currency=cur_upper, catalog_index=cat_index)
+                rate_cache[key] = val
+            return val
+
         chapters_out: list[dict[str, Any]] = []
         total_configured = 0.0
         total_draft = 0.0
@@ -291,22 +326,16 @@ class BudgetGuardManager:
                 total_duration += dur
                 if sh.get("kind") == "motion_card":
                     motion_shots_count += 1
-                    est = 0.0
-                    est_draft = 0.0
-                    est_hd = 0.0
+                    est = est_draft = est_hd = 0.0
                 else:
                     ai_shots_count += 1
-                    est = self.estimate_shot_cost(sh, currency=currency, models_catalog=models_catalog)
-                    est_draft = self.estimate_shot_cost(
-                        sh, currency=currency, models_catalog=models_catalog, override_draft=True
-                    )
-                    est_hd = self.estimate_shot_cost(
-                        sh,
-                        currency=currency,
-                        models_catalog=models_catalog,
-                        override_draft=False,
-                        override_resolution="1080p",
-                    )
+                    eff_dur = max(1.0, dur)
+                    m_str = str(sh.get("model") or "seedance-2.5")
+                    r_str = str(sh.get("resolution") or "720p")
+                    is_draft = bool(sh.get("draft"))
+                    est = round(_rate(m_str, r_str, is_draft) * eff_dur, 2)
+                    est_draft = round(_rate(m_str, r_str, True) * eff_dur, 2)
+                    est_hd = round(_rate(m_str, "1080p", False) * eff_dur, 2)
                 ch_cost += est
                 ch_draft += est_draft
                 ch_hd += est_hd

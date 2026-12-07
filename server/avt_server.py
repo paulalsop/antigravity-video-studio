@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 import logging
+import os
 import platform
 import shutil
 import subprocess
@@ -753,35 +754,56 @@ class AVTStudioApp:
         )
 
     def _enrich_project_urls(self, project: dict[str, Any], project_dir: Path) -> dict[str, Any]:
-        """Clone project dict and attach token-gated media_daemon streaming URLs for UI playback."""
+        """Fast-clone project dict and attach token-gated media_daemon streaming URLs for UI playback."""
         self.media_daemon.register_root(project_dir)
-        enriched = json.loads(json.dumps(project))
+
+        def _clone(obj: Any) -> Any:
+            t = type(obj)
+            if t is dict:
+                return {k: _clone(v) for k, v in obj.items()}
+            if t is list:
+                return [_clone(v) for v in obj]
+            return obj
+
+        enriched = _clone(project)
         enriched["project_dir"] = str(project_dir)
         anchors_by_id = {a["anchor_id"]: a for a in enriched.get("anchors") or []}
+        url_cache: dict[str, str | None] = {}
+
+        def _url_if_exists(p_str: str | None) -> str | None:
+            if not p_str:
+                return None
+            if p_str in url_cache:
+                return url_cache[p_str]
+            url = self.media_daemon.media_url_for(p_str) if os.path.exists(p_str) else None
+            url_cache[p_str] = url
+            return url
 
         for anc in enriched.get("anchors") or []:
-            if anc.get("local_path") and Path(anc["local_path"]).exists():
-                anc["media_url"] = self.media_daemon.media_url_for(anc["local_path"])
+            u = _url_if_exists(anc.get("local_path"))
+            if u:
+                anc["media_url"] = u
 
         for ch in enriched.get("chapters") or []:
             for sh in ch.get("shots") or []:
                 sh["compiled_prompt"] = compile_shot_prompt(sh, anchors_by_id)
                 for tk in sh.get("takes") or []:
-                    vp = tk.get("local_video_path")
-                    if vp and Path(vp).exists():
-                        tk["media_url"] = self.media_daemon.media_url_for(vp)
-                    lf = tk.get("local_last_frame_path")
-                    if lf and Path(lf).exists():
-                        tk["last_frame_media_url"] = self.media_daemon.media_url_for(lf)
+                    u = _url_if_exists(tk.get("local_video_path"))
+                    if u:
+                        tk["media_url"] = u
+                    lf_u = _url_if_exists(tk.get("local_last_frame_path"))
+                    if lf_u:
+                        tk["last_frame_media_url"] = lf_u
 
         deliv = enriched.get("deliverables") or {}
         for key in ("subtitled_mp4", "clean_mp4", "srt_path", "vtt_path", "ass_path", "cover_jpg", "animatic_mp4"):
-            p = deliv.get(key)
-            if p and Path(p).exists():
-                deliv[f"{key}_url"] = self.media_daemon.media_url_for(p)
+            u = _url_if_exists(deliv.get(key))
+            if u:
+                deliv[f"{key}_url"] = u
         for ch_item in deliv.get("chapter_pack") or []:
-            if ch_item.get("path") and Path(ch_item["path"]).exists():
-                ch_item["media_url"] = self.media_daemon.media_url_for(ch_item["path"])
+            u = _url_if_exists(ch_item.get("path"))
+            if u:
+                ch_item["media_url"] = u
         return enriched
 
     async def get_studio_snapshot(self, project_id_or_dir: str | None = None, *, fetch_remote: bool = True) -> dict[str, Any]:
@@ -1892,8 +1914,12 @@ class AVTStudioApp:
                     for s in (ch.get("shots") or [])
                     if s.get("takes") and 0 <= int(s.get("active_take_index", -1)) < len(s["takes"])
                 )
-                if run_res.get("paused_reason"):
-                    next_step = f"Run paused ({run_res['paused_reason']}). Check avt_status / avt_guardrails or confirm pilot before resuming."
+                paused_reason = next(
+                    (r.get("reason") for r in run_res.get("results") or [] if r.get("status") == "paused_budget" and r.get("reason")),
+                    None,
+                )
+                if run_res.get("paused_budget") or paused_reason:
+                    next_step = f"Run paused ({paused_reason or 'budget_guardrail'}). Check avt_status / avt_guardrails or confirm pilot before resuming."
                 elif has_drafts:
                     next_step = (
                         f"Open open_video_studio(project_id='{proj['project_id']}') to review 480p drafts, then call "

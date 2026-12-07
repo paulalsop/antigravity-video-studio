@@ -3,6 +3,7 @@ platform delivery presets, cover extraction, $0 animatic preview & chapter incre
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
@@ -170,11 +171,15 @@ def _run_ffmpeg(args: list[str]) -> None:
         raise RuntimeError(f"FFmpeg command failed (exit {proc.returncode}): {diag}")
 
 
+@functools.lru_cache(maxsize=8)
+def _ffmpeg_filters_output(ffmpeg_bin: str) -> str:
+    proc = subprocess.run([ffmpeg_bin, "-hide_banner", "-filters"], capture_output=True, text=True, check=True)
+    return proc.stdout
+
+
 def _ffmpeg_has_filter(filter_name: str) -> bool:
     try:
-        ffmpeg = resolve_ffmpeg_bin("ffmpeg")
-        proc = subprocess.run([ffmpeg, "-hide_banner", "-filters"], capture_output=True, text=True, check=True)
-        return f" {filter_name} " in proc.stdout
+        return f" {filter_name} " in _ffmpeg_filters_output(resolve_ffmpeg_bin("ffmpeg"))
     except Exception:
         return False
 
@@ -192,44 +197,53 @@ def paginate_subtitle_segments(
     *,
     is_vertical: bool = False,
 ) -> list[SubtitleSegment]:
-    """Split long subtitle lines into readable timed pages (prevents screen overflow & truncation)."""
+    """Split long subtitle lines into readable timed pages in O(L) time (prevents overflow & truncation)."""
     max_units = 24.0 if is_vertical else 38.0
     out: list[SubtitleSegment] = []
     for seg in segments:
         txt = re.sub(r"\s+", " ", (seg.text or "").strip())
         if not txt:
             continue
-        if _display_units(txt) <= max_units or (seg.end - seg.start) < 1.2:
+        if (seg.end - seg.start) < 1.2 or _display_units(txt) <= max_units:
             out.append(SubtitleSegment(start=seg.start, end=seg.end, text=txt))
             continue
 
-        # Split along punctuation boundaries first, then pack into balanced chunks
         clauses = [c.strip() for c in _SENTENCE_SPLIT_RE.split(txt) if c.strip()]
         pages: list[str] = []
         buf = ""
+        buf_u = 0.0
         for cl in clauses:
-            # Break a giant unpunctuated clause safely by words/chars
-            if _display_units(cl) > max_units:
+            cl_u = _display_units(cl)
+            if cl_u > max_units:
                 if buf:
                     pages.append(buf.strip())
                     buf = ""
-                sub = ""
+                    buf_u = 0.0
+                sub_chars: list[str] = []
+                sub_u = 0.0
                 for ch in cl:
-                    if _display_units(sub + ch) > max_units and sub:
-                        pages.append(sub.strip())
-                        sub = ch
+                    ch_u = 0.55 if ord(ch) < 128 else 1.0
+                    if sub_u + ch_u > max_units and sub_chars:
+                        pages.append("".join(sub_chars).strip())
+                        sub_chars = [ch]
+                        sub_u = ch_u
                     else:
-                        sub += ch
-                if sub:
-                    buf = sub
+                        sub_chars.append(ch)
+                        sub_u += ch_u
+                if sub_chars:
+                    buf = "".join(sub_chars)
+                    buf_u = sub_u
                 continue
-            cand = f"{buf} {cl}".strip() if (buf and buf[-1].isascii() and cl[0].isascii()) else f"{buf}{cl}"
-            if _display_units(cand) <= max_units:
-                buf = cand
+            needs_sp = bool(buf and buf[-1].isascii() and cl[0].isascii())
+            cand_u = buf_u + (0.55 if needs_sp else 0.0) + cl_u
+            if cand_u <= max_units:
+                buf = f"{buf} {cl}".strip() if needs_sp else f"{buf}{cl}"
+                buf_u = cand_u
             else:
                 if buf:
                     pages.append(buf.strip())
                 buf = cl
+                buf_u = cl_u
         if buf:
             pages.append(buf.strip())
 
@@ -237,12 +251,13 @@ def paginate_subtitle_segments(
             out.append(SubtitleSegment(start=seg.start, end=seg.end, text=txt))
             continue
 
-        total_u = sum(max(1.0, _display_units(p)) for p in pages)
+        page_units = [max(1.0, _display_units(p)) for p in pages]
+        total_u = sum(page_units)
         span = max(0.4, seg.end - seg.start)
         t_cur = seg.start
-        for i, page in enumerate(pages):
-            frac = max(1.0, _display_units(page)) / total_u
-            t_next = seg.end if i == len(pages) - 1 else min(seg.end, t_cur + span * frac)
+        last_idx = len(pages) - 1
+        for i, (page, pu) in enumerate(zip(pages, page_units)):
+            t_next = seg.end if i == last_idx else min(seg.end, t_cur + span * (pu / total_u))
             out.append(SubtitleSegment(start=round(t_cur, 3), end=round(max(t_cur + 0.25, t_next), 3), text=page))
             t_cur = t_next
     return out

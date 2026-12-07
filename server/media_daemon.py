@@ -173,7 +173,10 @@ class MediaDaemon:
         self.session_token = secrets.token_urlsafe(24)
         self._lock = threading.RLock()
         self._allowed_roots: list[Path] = [self.data_dir]
+        self._root_prefixes: list[tuple[str, str]] = [(str(self.data_dir), str(self.data_dir) + os.sep)]
         self._allowed_files: set[Path] = set()
+        self._allowed_file_strs: set[str] = set()
+        self._realpath_cache: dict[str, tuple[str, float]] = {}
         for r in allowed_roots or []:
             self.register_root(r)
         self._server: ThreadingHTTPServer | None = None
@@ -182,35 +185,46 @@ class MediaDaemon:
 
     def register_root(self, root: Path) -> None:
         resolved = Path(root).resolve()
+        rstr = str(resolved)
         with self._lock:
             if resolved not in self._allowed_roots:
                 self._allowed_roots.append(resolved)
+                self._root_prefixes.append((rstr, rstr if rstr.endswith(os.sep) else rstr + os.sep))
 
     def register_file(self, file_path: Path) -> None:
         """Allowlist a single exact file without widening access to its parent directory."""
         resolved = Path(file_path).resolve()
         with self._lock:
             self._allowed_files.add(resolved)
+            self._allowed_file_strs.add(str(resolved))
+
+    def _fast_realpath(self, raw_path: str) -> str:
+        # Short-TTL realpath cache (0.5s) preserves live symlink checks while eliminating burst syscall storms
+        now = time.monotonic()
+        hit = self._realpath_cache.get(raw_path)
+        if hit is not None and (now - hit[1]) < 0.5:
+            return hit[0]
+        res = os.path.realpath(raw_path)
+        if len(self._realpath_cache) > 2048:
+            self._realpath_cache.clear()
+        self._realpath_cache[raw_path] = (res, now)
+        return res
 
     def _is_path_allowed(self, target: Path, *, raw_input: str = "") -> bool:
-        if "\x00" in raw_input:
-            return False
-        # Reject explicit path traversal segments in untrusted inputs
-        if raw_input and ".." in Path(raw_input).parts:
-            return False
+        if raw_input:
+            if "\x00" in raw_input:
+                return False
+            if ".." in raw_input and ".." in Path(raw_input).parts:
+                return False
         try:
-            res = target.resolve()
+            res_str = self._fast_realpath(os.fspath(target))
         except OSError:
             return False
-        with self._lock:
-            if res in self._allowed_files:
+        if res_str in self._allowed_file_strs:
+            return True
+        for root_str, root_pref in self._root_prefixes:
+            if res_str == root_str or res_str.startswith(root_pref):
                 return True
-            for root in self._allowed_roots:
-                try:
-                    res.relative_to(root)
-                    return True
-                except ValueError:
-                    continue
         return False
 
     @property
@@ -224,11 +238,15 @@ class MediaDaemon:
     def media_url_for(self, local_path: str | Path | None) -> str | None:
         if not local_path:
             return None
-        p = Path(local_path).resolve()
-        # Only register the exact file if not already under an allowed root — never widen to arbitrary parent dirs!
-        if not self._is_path_allowed(p):
-            self.register_file(p)
-        return f"{self.base_url}/media?path={quote(str(p))}"
+        res_str = self._fast_realpath(os.fspath(local_path))
+        if res_str not in self._allowed_file_strs and not any(
+            res_str == r or res_str.startswith(rp) for r, rp in self._root_prefixes
+        ):
+            p = Path(res_str)
+            with self._lock:
+                self._allowed_files.add(p)
+                self._allowed_file_strs.add(res_str)
+        return f"{self.base_url}/media?path={quote(res_str)}"
 
     def start(self) -> str:
         if self._server is not None:

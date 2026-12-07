@@ -60,23 +60,36 @@ def redact_text(text: str) -> str:
     """Scrub API keys, Bearer tokens, URL query secrets, and key-value credentials from arbitrary text."""
     if not text:
         return text
-    out = _BEARER_PATTERN.sub("Bearer ***REDACTED***", text)
-    out = _SK_CN_PATTERN.sub("sk-cn-***REDACTED***", out)
-    out = _SK_GEN_PATTERN.sub("sk-***REDACTED***", out)
-    out = _URL_SECRET_PATTERN.sub(r"\1***REDACTED***", out)
-    out = _KV_SECRET_PATTERN.sub(r"\1***REDACTED***\3", out)
+    has_eq = "=" in text
+    has_col = ":" in text
+    has_sk = "sk-" in text
+    has_bearer = ("b" in text or "B" in text) and ("bearer" in text.lower())
+    if not (has_eq or has_col or has_sk or has_bearer):
+        return text
+    out = _BEARER_PATTERN.sub("Bearer ***REDACTED***", text) if has_bearer else text
+    if has_sk:
+        if "sk-cn-" in out:
+            out = _SK_CN_PATTERN.sub("sk-cn-***REDACTED***", out)
+        out = _SK_GEN_PATTERN.sub("sk-***REDACTED***", out)
+    if has_eq and ("?" in out or "&" in out):
+        out = _URL_SECRET_PATTERN.sub(r"\1***REDACTED***", out)
+    if has_eq or has_col:
+        out = _KV_SECRET_PATTERN.sub(r"\1***REDACTED***\3", out)
     return out
 
 
 def redact_obj(value: Any) -> Any:
     """Recursively sanitize dicts, lists, and strings so no raw secrets escape."""
-    if isinstance(value, str):
+    t = type(value)
+    if t is str:
         return redact_text(value)
-    if isinstance(value, dict):
+    if t is int or t is float or t is bool or value is None:
+        return value
+    if t is dict:
         sanitized: dict[str, Any] = {}
         for k, v in value.items():
-            key_lower = str(k).lower()
-            if key_lower in SENSITIVE_DICT_KEYS:
+            kl = k.lower() if type(k) is str else str(k).lower()
+            if kl in SENSITIVE_DICT_KEYS:
                 if isinstance(v, str) and v:
                     sanitized[k] = mask_api_key(v) if v.startswith("sk-") else "***REDACTED***"
                 else:
@@ -84,6 +97,14 @@ def redact_obj(value: Any) -> Any:
             else:
                 sanitized[k] = redact_obj(v)
         return sanitized
+    if t is list:
+        return [redact_obj(item) for item in value]
+    if t is tuple:
+        return tuple(redact_obj(item) for item in value)
+    if isinstance(value, str):
+        return redact_text(value)
+    if isinstance(value, dict):
+        return {k: redact_obj(v) for k, v in value.items()}
     if isinstance(value, list):
         return [redact_obj(item) for item in value]
     if isinstance(value, tuple):

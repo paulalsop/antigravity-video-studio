@@ -125,16 +125,20 @@ def detect_cjk_font_family() -> str:
     return str(detect_cjk_font_info()["family"])
 
 
-def load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    font_path = find_cjk_font_path()
+@functools.lru_cache(maxsize=96)
+def _load_font_cached(font_path: str | None, size: int, bold: bool) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     if font_path:
-        indices = [2, 1, 0] if (bold and font_path.endswith(".ttc")) else [0]
+        indices = (2, 1, 0) if (bold and font_path.endswith(".ttc")) else (0,)
         for idx in indices:
             try:
                 return ImageFont.truetype(font_path, size=max(10, int(size)), index=idx)
             except Exception:
                 continue
     return ImageFont.load_default()
+
+
+def load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    return _load_font_cached(find_cjk_font_path(), max(10, int(size)), bool(bold))
 
 
 def clamp(v: float, lo: float = 0.0, hi: float = 1.0) -> float:
@@ -173,12 +177,18 @@ def make_vertical_gradient(
     top_rgb: tuple[int, int, int],
     bottom_rgb: tuple[int, int, int],
 ) -> Image.Image:
-    """Fast vertical gradient rendered via 1px column stretched to full width."""
-    strip = Image.new("RGB", (1, height))
-    px = strip.load()
+    """Fast vertical gradient rendered via 1px column buffer stretched to full width."""
     denom = max(1, height - 1)
+    r0, g0, b0 = top_rgb
+    dr, dg, db = bottom_rgb[0] - r0, bottom_rgb[1] - g0, bottom_rgb[2] - b0
+    buf = bytearray(height * 3)
     for y in range(height):
-        px[0, y] = lerp_color(top_rgb, bottom_rgb, y / denom)
+        t = y / denom
+        off = y * 3
+        buf[off] = int(r0 + dr * t)
+        buf[off + 1] = int(g0 + dg * t)
+        buf[off + 2] = int(b0 + db * t)
+    strip = Image.frombytes("RGB", (1, height), bytes(buf))
     return strip.resize((width, height), Image.Resampling.BILINEAR)
 
 
@@ -209,6 +219,9 @@ def draw_glow_orb(
     return Image.alpha_composite(canvas.convert("RGBA"), overlay)
 
 
+_MEASURE_DRAW = ImageDraw.Draw(Image.new("RGBA", (4, 4)))
+
+
 def _text_width(draw: ImageDraw.ImageDraw, text: str, font: Any) -> int:
     if not text:
         return 0
@@ -216,11 +229,16 @@ def _text_width(draw: ImageDraw.ImageDraw, text: str, font: Any) -> int:
     return max(0, bbox[2] - bbox[0])
 
 
-def wrap_text(draw: ImageDraw.ImageDraw, text: str, font: Any, max_width: int) -> list[str]:
-    """Mixed CJK/English word-aware wrapping that never splits ASCII words unless wider than max_width."""
-    limit = max(40, int(max_width))
+@functools.lru_cache(maxsize=2048)
+def _wrap_text_cached(
+    font_key: tuple[Any, ...],
+    text: str,
+    limit: int,
+    font: Any,
+) -> tuple[str, ...]:
+    draw = _MEASURE_DRAW
     lines: list[str] = []
-    for paragraph in str(text or "").split("\n"):
+    for paragraph in text.split("\n"):
         if not paragraph:
             lines.append("")
             continue
@@ -238,7 +256,6 @@ def wrap_text(draw: ImageDraw.ImageDraw, text: str, font: Any, max_width: int) -
                 current = ""
             if tok.isspace():
                 continue
-            # If single token still exceeds line width (e.g. long URL/code), fall back to char split
             if _text_width(draw, tok, font) <= limit:
                 current = tok
             else:
@@ -252,7 +269,42 @@ def wrap_text(draw: ImageDraw.ImageDraw, text: str, font: Any, max_width: int) -
                 current = chunk
         if current:
             lines.append(current.rstrip())
-    return lines or [""]
+    return tuple(lines) if lines else ("",)
+
+
+def wrap_text(draw: ImageDraw.ImageDraw, text: str, font: Any, max_width: int) -> list[str]:
+    """Mixed CJK/English word-aware wrapping that never splits ASCII words unless wider than max_width."""
+    limit = max(40, int(max_width))
+    raw = str(text or "")
+    fkey = (getattr(font, "path", None), getattr(font, "size", 0), getattr(font, "index", 0), id(font))
+    return list(_wrap_text_cached(fkey, raw, limit, font))
+
+
+@functools.lru_cache(maxsize=2048)
+def _fit_single_line_cached(
+    font_path: str | None,
+    txt: str,
+    base_size: int,
+    max_width: int,
+    bold: bool,
+    min_size: int,
+) -> tuple[str, Any]:
+    draw = _MEASURE_DRAW
+    size = max(min_size, int(base_size))
+    font = _load_font_cached(font_path, size, bold)
+    while size > min_size and _text_width(draw, txt, font) > max_width:
+        size = max(min_size, int(size * 0.88))
+        font = _load_font_cached(font_path, size, bold)
+    if _text_width(draw, txt, font) > max_width and len(txt) > 3:
+        lo, hi = 2, len(txt)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if _text_width(draw, txt[:mid] + "…", font) <= max_width:
+                lo = mid
+            else:
+                hi = mid - 1
+        txt = txt[:lo] + "…"
+    return txt, font
 
 
 def fit_single_line(
@@ -266,16 +318,7 @@ def fit_single_line(
 ) -> tuple[str, Any]:
     """Shrink font size gracefully to prevent clipping; ellipsize only if still too wide at min_size."""
     txt = str(text or "").strip()
-    size = max(min_size, int(base_size))
-    font = load_font(size, bold=bold)
-    while size > min_size and _text_width(draw, txt, font) > max_width:
-        size = max(min_size, int(size * 0.88))
-        font = load_font(size, bold=bold)
-    if _text_width(draw, txt, font) > max_width and len(txt) > 3:
-        while len(txt) > 2 and _text_width(draw, txt + "…", font) > max_width:
-            txt = txt[:-1]
-        txt = txt + "…"
-    return txt, font
+    return _fit_single_line_cached(find_cjk_font_path(), txt, int(base_size), int(max_width), bool(bold), int(min_size))
 
 
 def draw_rounded_card(

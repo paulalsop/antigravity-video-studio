@@ -701,10 +701,14 @@ class ProjectManager:
             if not ch:
                 raise KeyError(f"未在工程中找到章节 '{chapter_id}'。")
             by_id = {s["shot_id"]: s for s in ch.get("shots") or []}
-            reordered = [by_id[sid] for sid in ordered_shot_ids if sid in by_id]
-            # Append any unspecified shots safely so none are ever dropped
+            seen: set[str] = set()
+            reordered = []
+            for sid in ordered_shot_ids:
+                if sid in by_id and sid not in seen:
+                    reordered.append(by_id[sid])
+                    seen.add(sid)
             for s in ch.get("shots") or []:
-                if s["shot_id"] not in set(ordered_shot_ids):
+                if s["shot_id"] not in seen:
                     reordered.append(s)
             ch["shots"] = reordered
         else:
@@ -1290,6 +1294,7 @@ class ProjectManager:
         chapters = project.get("chapters") or []
         prev_shot: dict[str, Any] | None = None
 
+        shot_id_set = set(shot_ids) if shot_ids else None
         for ci, ch in enumerate(chapters):
             if pilot_only and ci > 0:
                 break
@@ -1298,7 +1303,7 @@ class ProjectManager:
                     prev_shot = s
                 continue
             for sh in ch.get("shots") or []:
-                if shot_ids and sh["shot_id"] not in shot_ids:
+                if shot_id_set is not None and sh["shot_id"] not in shot_id_set:
                     prev_shot = sh
                     continue
                 targets.append((sh, prev_shot))
