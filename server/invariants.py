@@ -1,4 +1,4 @@
-"""Executable Formal Invariants Registry (INV-001 .. INV-032) for Antigravity Video Studio (avt).
+"""Executable Formal Invariants Registry (INV-001 .. INV-035) for Antigravity Video Studio (avt).
 
 Single source of truth shared by runtime verification, docs/INVARIANTS.md, and test_invariants_formal.py.
 """
@@ -52,6 +52,9 @@ INVARIANTS: tuple[InvariantSpec, ...] = (
     InvariantSpec("INV-030", "security", "Live Symlink-Swap TOCTOU Resistance & Output Containment", "symlink_swap_to_outside => _resolve_allowed_live() is None and avt_render_motion_shot(outside)=>PATH_NOT_ALLOWED", "CRITICAL", "media_daemon.MediaDaemon._resolve_allowed_live"),
     InvariantSpec("INV-031", "security", "Text vs Dict Secret Redaction Parity", "forall k in {password,bearer_token,auth_token,id_token,private_key,apikey}: secret not in redact_text(f'{k}={secret}')", "CRITICAL", "redaction.redact_text"),
     InvariantSpec("INV-032", "project", "Colab Voice Filename Sanitization & Manifest Version Parity", "output_filename has no '/' or '..' and plugin/ui/server/pyproject versions aligned", "HIGH", "colab_voice_bridge.build_colab_voice_bundle"),
+    InvariantSpec("INV-033", "security", "Regular-File Precondition on Anchor & BGM Inputs", "dir or /dev/zero or '\\x00' => _require_regular_file raises ValueError", "HIGH", "avt_server._require_regular_file"),
+    InvariantSpec("INV-034", "project", "Shot 5D Update Domain Validation", "duration not in [0.5,60] or non-finite or bad motion_payload => ValueError; str anchor_ids wrapped as [s]", "HIGH", "project_engine.ProjectManager.update_shot_5d"),
+    InvariantSpec("INV-035", "security", "Download URL Scheme & Max-Bytes Containment", "scheme not in {http,https} => ValueError; stream > max_bytes => AiTokenError", "HIGH", "aitoken_client.AiTokenClient.download_file"),
 )
 
 INVARIANT_BY_ID: dict[str, InvariantSpec] = {inv.id: inv for inv in INVARIANTS}

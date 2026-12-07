@@ -1,6 +1,6 @@
 # Antigravity Video Studio (`avt`) — Formal Invariants Specification
 
-本规格文档与 [`server/invariants.py`](../server/invariants.py) 及 [`server/tests/test_invariants_formal.py`](../server/tests/test_invariants_formal.py) 三方同源，定义了 `AVT` 全链路 32 条可执行形式化不变量（`INV-001` ~ `INV-032`）。
+本规格文档与 [`server/invariants.py`](../server/invariants.py) 及 [`server/tests/test_invariants_formal.py`](../server/tests/test_invariants_formal.py) 三方同源，定义了 `AVT` 全链路 35 条可执行形式化不变量（`INV-001` ~ `INV-035`）。
 
 ---
 
@@ -65,3 +65,6 @@
 | **INV-030** | Live Symlink-Swap TOCTOU Resistance & Output Containment | $\text{symlink\_swap}(\text{inside} \to \text{outside}) \implies \text{\_resolve\_allowed\_live} = \text{None};\ \text{outside output\_path} \implies \texttt{PATH\_NOT\_ALLOWED}$ | 0.5s 缓存窗口内符号链接替换读取宿主机文件或写穿工程根目录 | `media_daemon.MediaDaemon._resolve_allowed_live`, `avt_server.AVTStudioApp` |
 | **INV-031** | Text vs Dict Secret Redaction Parity | $\forall k \in \{\text{password},\text{bearer\_token},\text{auth\_token},\text{id\_token},\text{private\_key},\text{apikey}\}: s \notin \text{redact\_text}(k\texttt{=}s)$ | 日志/异常堆栈泄露密码或非 `sk-` 令牌 | `redaction.redact_text` |
 | **INV-032** | Colab Voice Filename Sanitization & Version Parity | $\text{output\_filename} \cap \{/, \texttt{..}\} = \emptyset \land \text{version}(\text{plugin/ui/server/pyproject})$ 全仓一致 | 恶意 `shot_id` 在 Colab 批处理脚本中路径穿越或前后端版本漂移 | `colab_voice_bridge.build_colab_voice_bundle` |
+| **INV-033** | Regular-File Precondition on Anchor & BGM Inputs | $\text{dir} \lor \texttt{/dev/zero} \lor \texttt{\textbackslash x00} \implies \text{\_require\_regular\_file raises ValueError}$ | 传入目录或设备文件导致复制卡死或 FFmpeg 晦涩报错 | `avt_server._require_regular_file` |
+| **INV-034** | Shot 5D Update Domain Validation | $d \notin [0.5,60] \lor \neg\text{isfinite}(d) \implies \text{ValueError};\ \text{str}(\text{anchor\_ids}) \mapsto [s]$ | 写入负时长/NaN 破坏成本与字幕，或单字符串锚点被逐字拆分 | `project_engine.ProjectManager.update_shot_5d` |
+| **INV-035** | Download URL Scheme & Max-Bytes Containment | $\text{scheme} \notin \{\text{http},\text{https}\} \implies \text{ValueError};\ \text{bytes} > \text{max\_bytes} \implies \text{AiTokenError}$ | `file://` 等非法协议请求或异常大流写爆本地磁盘 | `aitoken_client.AiTokenClient.download_file` |

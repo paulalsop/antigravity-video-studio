@@ -308,6 +308,18 @@ _TOOL_SPECS: tuple[tuple[str, str | None, str, dict[str, Any]], ...] = (
 )
 
 
+def _require_regular_file(raw_path: Any, label: str) -> Path:
+    s = str(raw_path or "")
+    if not s or "\x00" in s:
+        raise ValueError(f"{label} 路径无效。")
+    p = Path(s).resolve()
+    if not p.exists():
+        raise FileNotFoundError(f"{label} not found: {p}")
+    if not p.is_file():
+        raise ValueError(f"{label} 必须是已存在的普通文件（拒绝目录或特殊设备文件）: {p}")
+    return p
+
+
 def _json_result(data: Any) -> list[types.TextContent]:
     return [types.TextContent(type="text", text=json.dumps(redact_obj(data), indent=2, ensure_ascii=False))]
 
@@ -635,9 +647,7 @@ class AVTStudioApp:
                 assets_dir.mkdir(parents=True, exist_ok=True)
                 auth_st, gen_meta = self.auth_store.get_public_status(), None
                 if args.get("local_path"):
-                    src = Path(str(args["local_path"])).resolve()
-                    if not src.exists():
-                        raise FileNotFoundError(f"Anchor source file not found: {src}")
+                    src = _require_regular_file(args["local_path"], "Anchor source file")
                     local_path = assets_dir / src.name
                     if src != local_path:
                         atomic_copy_file(src, local_path)
@@ -703,7 +713,8 @@ class AVTStudioApp:
             if name in ("avt_preview_animatic", "app_preview_animatic"):
                 proj, pdir = self.projects.load_project(args.get("project_id"))
                 self.media_daemon.register_root(pdir)
-                anim = await self._run_animatic(proj, pdir, currency=self.auth_store.get_public_status()["currency"], resolution=str(args.get("resolution") or "720p"), fps=int(args.get("fps") or 24), bgm_path=Path(args["bgm_path"]) if args.get("bgm_path") else None, bgm_volume=float(args.get("bgm_volume") or 0.14))
+                bgm = _require_regular_file(args["bgm_path"], "BGM file") if args.get("bgm_path") else None
+                anim = await self._run_animatic(proj, pdir, currency=self.auth_store.get_public_status()["currency"], resolution=str(args.get("resolution") or "720p"), fps=int(args.get("fps") or 24), bgm_path=bgm, bgm_volume=float(args.get("bgm_volume") or 0.14))
                 out: dict[str, Any] = {"ok": True, "animatic": anim, "recommended_next_step": f"Call open_video_studio(project_id='{proj['project_id']}') so the user can review the $0 Animatic, then run avt_run_shots(project_id='{proj['project_id']}', draft=True) once timing is approved."}
                 out["project" if name == "app_preview_animatic" else "project_summary"] = self._enrich_project_urls(proj, pdir) if name == "app_preview_animatic" else _summarize_project_compact(proj)
                 return _json_result(out)
@@ -765,9 +776,10 @@ class AVTStudioApp:
             if name in ("avt_compose_video", "app_compose_project"):
                 proj, pdir = self.projects.load_project(args.get("project_id"))
                 self.media_daemon.register_root(pdir)
+                bgm = _require_regular_file(args["bgm_path"], "BGM file") if args.get("bgm_path") else None
                 deliv = await asyncio.to_thread(
                     compose_project_video, project=proj, project_dir=pdir, fps=int(args.get("fps") or 30),
-                    bgm_path=Path(args["bgm_path"]) if args.get("bgm_path") else None, bgm_volume=float(args.get("bgm_volume") or 0.14),
+                    bgm_path=bgm, bgm_volume=float(args.get("bgm_volume") or 0.14),
                     enable_loudnorm=bool(args.get("enable_loudnorm", True)), burn_subtitles=bool(args.get("burn_subtitles", True)),
                     export_chapter_packs=bool(args.get("export_chapter_packs", True)), platform_preset=args.get("platform_preset"),
                 )

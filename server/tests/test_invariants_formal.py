@@ -382,7 +382,52 @@ def test_formal_invariants_inv001_through_inv028(tmp_path: Path) -> None:
         from avt_server import SERVER_VERSION
         assert p_ver == u_ver == SERVER_VERSION
 
+    def v_inv033() -> None:
+        from avt_server import _require_regular_file
+        for bad in (str(tmp_path), "/dev/zero", "bad\x00path.png"):
+            try:
+                _require_regular_file(bad, "test")
+                raise AssertionError(f"must reject {bad!r}")
+            except ValueError:
+                pass
+        ok_f = tmp_path / "ok.txt"
+        ok_f.write_text("hi", encoding="utf-8")
+        assert _require_regular_file(str(ok_f), "test") == ok_f.resolve()
+
+    def v_inv034() -> None:
+        pm = ProjectManager(tmp_path / "inv034_d", default_projects_root=tmp_path / "inv034_p")
+        _, pdir = pm.create_or_update_project(
+            title="upd", chapters=[{"chapter_id": "c1", "title": "C1", "shots": [{"shot_id": "s1", "title": "S1", "kind": "ai_video", "duration": 5}]}]
+        )
+        for bad_u in ({"duration": -2}, {"duration": float("nan")}, {"duration": 120}, {"motion_payload": "not-dict"}, {"anchor_ids": 123}):
+            try:
+                pm.update_shot_5d(str(pdir), "s1", bad_u)
+                raise AssertionError(f"must reject {bad_u}")
+            except ValueError:
+                pass
+        upd = pm.update_shot_5d(str(pdir), "s1", {"anchor_ids": "anc_hero", "duration": 8.5})
+        assert upd["anchor_ids"] == ["anc_hero"] and upd["duration"] == 8.5
+
+    def v_inv035() -> None:
+        import asyncio
+        import httpx
+        from aitoken_client import AiTokenClient, AiTokenError
+        st = AuthStore(tmp_path / "inv035_auth")
+        transport = httpx.MockTransport(lambda req: httpx.Response(200, content=b"x" * 2048))
+        cli = AiTokenClient(st, transport=transport)
+        try:
+            asyncio.run(cli.download_file("file:///etc/passwd", tmp_path / "out.bin"))
+            raise AssertionError("must reject file://")
+        except ValueError:
+            pass
+        try:
+            asyncio.run(cli.download_file("https://example.com/big.mp4", tmp_path / "big.mp4", max_bytes=512))
+            raise AssertionError("must reject oversized stream")
+        except AiTokenError:
+            pass
+        assert not (tmp_path / "big.mp4").exists()
+
     verifiers = {f"INV-{i:03d}": locals()[f"v_inv{i:03d}"] for i in range(1, len(INVARIANTS) + 1)}
     report = run_invariant_suite(verifiers)
     assert report["ok"], f"Invariant failures={report['failures']} missing={report['missing']}"
-    assert report["verified"] == len(INVARIANTS) == 32
+    assert report["verified"] == len(INVARIANTS) == 35

@@ -72,6 +72,7 @@ export function StageMonitor({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector(".modal-backdrop")) return;
       const target = e.target as HTMLElement | null;
       if (target && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable)) return;
       if (e.code === "Space" && videoRef.current && videoUrl) {
@@ -211,6 +212,7 @@ export function StageMonitor({
           ) : videoUrl ? (
             <video
               ref={videoRef} key={videoUrl} src={videoUrl} poster={posterUrl || undefined} playsInline
+              style={{ cursor: "pointer" }} onClick={togglePlay}
               onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)}
               onTimeUpdate={(e) => setCurrentTime((e.currentTarget as HTMLVideoElement).currentTime)}
               onLoadedMetadata={(e) => setDuration((e.currentTarget as HTMLVideoElement).duration || selectedShot?.duration || 0)}

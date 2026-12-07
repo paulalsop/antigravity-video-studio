@@ -17,6 +17,7 @@ interface StoryboardDeckProps {
   onReorderChapterShots: (chapterId: string, orderedShotIds: string[]) => Promise<void>;
   onChainLastFrame: (shotId: string) => Promise<void>;
   onQuickReroll: (shotId: string) => Promise<void>;
+  onInspectShot?: (shotId: string) => void;
 }
 
 const STATUS_DOTS: Record<string, "ok" | "warn" | "err" | "accent" | ""> = {
@@ -34,7 +35,7 @@ function clipBadgeLabel(shot: Shot): string {
 export function StoryboardDeck({
   project, selectedShotId, currencySymbol, validation, busyAction,
   onSelectShot, onSelectTake, onToggleTakeStar, onMoveShot,
-  onReorderChapterShots, onChainLastFrame, onQuickReroll,
+  onReorderChapterShots, onChainLastFrame, onQuickReroll, onInspectShot,
 }: StoryboardDeckProps) {
   const [activeChapterId, setActiveChapterId] = useState(project.chapters[0]?.chapter_id || "");
   const [dragShotId, setDragShotId] = useState<string | null>(null);
@@ -136,6 +137,7 @@ export function StoryboardDeck({
                 onDragEnd={() => { setDragShotId(null); setDragOverShotId(null); }}
                 class={`film-clip ${shot.shot_id === selectedShotId ? "selected" : ""} ${dragOverShotId === shot.shot_id ? "drag-target" : ""}`}
                 onClick={() => onSelectShot(shot.shot_id)}
+                onDblClick={() => { onSelectShot(shot.shot_id); onInspectShot?.(shot.shot_id); }}
               >
                 <div
                   class="clip-thumb"

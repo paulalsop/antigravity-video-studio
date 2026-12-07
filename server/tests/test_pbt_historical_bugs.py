@@ -256,3 +256,20 @@ def test_pbt_round2_audit_nan_symlink_redaction_and_voice_paths(tmp_path: Path) 
         fn = build_colab_voice_bundle(project=proj, reference_audio_filename="ref.wav")["manifest"]["lines"][0]["output_filename"]
         assert "/" not in fn and "\\" not in fn and ".." not in fn and fn.endswith("_voice.wav")
 
+    # Round-3 PBT: update_shot_5d invalid duration/type rejection + string anchor_ids normalization
+    pm = ProjectManager(tmp_path / "r3_pm_d", default_projects_root=tmp_path / "r3_pm_p")
+    _, pdir = pm.create_or_update_project(
+        title="r3", chapters=[{"chapter_id": "c1", "title": "C1", "shots": [{"shot_id": "s1", "title": "S1", "kind": "ai_video", "duration": 6}]}]
+    )
+    for _ in range(50):
+        bad_dur = rng.choice([-10.0, 0.0, 0.2, 61.0, float("nan"), float("inf")])
+        try:
+            pm.update_shot_5d(str(pdir), "s1", {"duration": bad_dur})
+            raise AssertionError(f"accepted bad duration {bad_dur}")
+        except ValueError:
+            pass
+        tok = "anc_" + _rand_token(rng, 6)
+        sh = pm.update_shot_5d(str(pdir), "s1", {"anchor_ids": tok, "duration": round(rng.uniform(1.0, 30.0), 2)})
+        assert sh["anchor_ids"] == [tok] and 0.5 <= sh["duration"] <= 60.0
+
+

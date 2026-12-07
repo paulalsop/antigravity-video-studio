@@ -1,4 +1,5 @@
 import type { ComponentChildren } from "preact";
+import { useEffect } from "preact/hooks";
 import type { Shot, ShotTake } from "../types";
 import { IconClose } from "./Icons";
 
@@ -44,12 +45,18 @@ export function Modal({
   title: ComponentChildren; icon: ComponentChildren; wide?: boolean;
   onClose: () => void; footer?: ComponentChildren; footerEnd?: boolean; children: ComponentChildren;
 }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   return (
-    <div class="modal-backdrop" onClick={onClose}>
+    <div class="modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
       <div class={`modal-card ${wide ? "modal-wide" : ""}`} onClick={(e) => e.stopPropagation()}>
         <div class="modal-header">
           <div class="modal-title">{icon}<span>{title}</span></div>
-          <button class="btn-icon-only" onClick={onClose} aria-label="关闭"><IconClose size={14} /></button>
+          <button class="btn-icon-only" onClick={onClose} aria-label="关闭" title="关闭 (Esc)"><IconClose size={14} /></button>
         </div>
         <div class="modal-body">{children}</div>
         {footer && <div class={`modal-footer ${footerEnd ? "end" : ""}`}>{footer}</div>}

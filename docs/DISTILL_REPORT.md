@@ -162,3 +162,30 @@ After fast-forward merging `feat/avt-100x-distill` (`a6b5ba9`) into `main`, a se
 - `npm run typecheck && npm test`: **0 errors**, `ui/dist/app.html` = **788.3 KB**, 0 emojis (PASS)
 - `node scripts/bench-hotpaths.mjs`: **9/9 faster** (up to **826× / 280×**), **9/9 bit-exact checksum MATCH**
 
+---
+
+## 8. Round-3 Adversarial Audit & Creator-UX Optimization Addendum (`feat/avt-ux-audit-r3`)
+
+From a real creator's end-to-end editing workflow and adversarial input boundary audit, Round 3 resolved **3 backend security/integrity edge cases** (locked by **3 new formal invariants `INV-033..INV-035`** + **50 additional seeded PBT cases**, bringing totals to **35 formal invariants** and **2,000+ PBT cases**) and shipped **7 hands-on workbench UX improvements**:
+
+| ID | Category | File(s) | Root Cause / UX Friction | Fix & Verification |
+| :--- | :---: | :--- | :--- | :--- |
+| **R3-AUDIT-01** | Security | `server/avt_server.py` | `avt_prepare_anchor(local_path=...)`, `avt_preview_animatic(bgm_path=...)`, and `avt_compose_video(bgm_path=...)` accepted non-regular files (directories, `/dev/zero`, NUL bytes), risking hang/OOM on SHA-256 read or FFmpeg hang. | Added `_require_regular_file(raw_path, label)` rejecting NUL bytes, missing paths, directories, and non-regular device/FIFO files; locked by `INV-033`. |
+| **R3-AUDIT-02** | Integrity | `server/project_engine.py` | `update_shot_5d()` blindly accepted `NaN`/`Inf`/negative `duration`, string `anchor_ids="anc_1"` (iterating into `['a','n','c','_','1']`!), and non-dict `motion_payload`. | Enforced finite `0.5 <= duration <= 60.0`, safe list normalization (`str -> [str]`, rejecting bad types), and `dict`-only `motion_payload`; locked by `INV-034` + 50 seeded PBT cases. |
+| **R3-AUDIT-03** | Security | `server/aitoken_client.py` | `download_file(url, dest_path)` allowed arbitrary URL schemes (`file://`, `ftp://`) and unbounded streaming response size. | Enforced `http://`/`https://` scheme allowlist and streaming `max_bytes` cap (default 2 GiB); locked by `INV-035`. |
+| **R3-UX-01** | Creator UX | `ui/src/app.tsx`, `ui/src/styles.css` | Users with multiple projects had no direct way to switch recent projects in the topbar. | Added subtle topbar `.project-switcher` `<select>` when `recent_projects.length > 1` wired to `app_select_project`. |
+| **R3-UX-02** | Creator UX | `ui/src/components/shared.tsx`, `ui/src/components/StageMonitor.tsx` | Modals lacked `Escape`-to-close and `role="dialog" aria-modal="true"`, and pressing `Space`/`←`/`→`/`G` while a modal was open still manipulated the background stage. | Added `Escape` close + ARIA dialog attributes to `<Modal>` and gated `StageMonitor` hotkeys when `.modal-backdrop` is open. |
+| **R3-UX-03** | Creator UX | `ui/src/components/PromptInspector.tsx`, `ui/src/app.tsx` | Editing shot parameters had no dirty indicator, no one-click revert, and no `Cmd+S / Ctrl+S` shortcut. | Added live `isDirty` tracking, accent dot + `保存 *`, one-click `还原`, `Cmd+S / Ctrl+S` save shortcut, and propagated dirty dot to narrow compact nav. |
+| **R3-UX-04** | Creator UX | `ui/src/app.tsx` | In offline/demo mode (`!connected`), clicking Save, Move/Reorder, Templates, Guardrails, or Reveal/SaveCopy threw raw `"MCP App 服务未连接"` errors or silently did nothing. | Made offline/demo mode cleanly interactive for shot edits, timeline reordering, template switching, and guardrail edits, with clear info toasts for local FFmpeg/file operations. |
+| **R3-UX-05** | Creator UX | `ui/src/components/AssetVault.tsx`, `ui/src/components/StageMonitor.tsx` | Re-uploading an edited file with the same filename failed to fire `<input type="file">` `onChange`; clicking the monitor `<video>` did not toggle play/pause. | Reset `fileInputRef.current.value = ""` in `finally`; wired click-on-`<video>` to `togglePlay()`. |
+| **R3-UX-06** | Creator UX | `ui/src/app.tsx`, `ui/src/components/StoryboardDeck.tsx` | Narrow-pane users couldn't tell which shot they were editing or asset count without switching tabs, and had to tap twice to inspect a filmstrip clip. | Added dynamic badges (`精修 S01` + dirty dot, `素材 (N)`) in `.compact-nav` and double-click on `.film-clip` to jump directly to inspector. |
+| **R3-UX-07** | Creator UX | `ui/src/components/PromptInspector.tsx` | Broken JSON in a `motion_card` shot's payload textarea was silently discarded on Save. | Added live `motionJsonError` inline warning and disabled Save/Reroll until valid JSON object is entered. |
+
+**Round-3 Post-Fix Verification**:
+- `node scripts/check-loc.mjs --enforce`: **8,392 lines (-50.08% vs 16,810)**, **58.83 c/l <= 75.0** (PASS)
+- `pytest -v -W error`: **36/36 PASSED** (incl. `INV-001..INV-035` + 2,000+ seeded PBT cases, 0 warnings)
+- `npm run typecheck && npm test`: **0 errors**, `ui/dist/app.html` = **790.5 KB**, 0 emojis (PASS)
+- `node scripts/bench-hotpaths.mjs`: **9/9 faster** (up to **853× / 291×**), **9/9 bit-exact checksum MATCH**
+- Real Google Chrome 158 CDP: **5/5 viewports + 6/6 interactive UX checks PASS** (`0` console/page errors, `0` horizontal overflow)
+
+

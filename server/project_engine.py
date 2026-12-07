@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 import secrets
 import threading
@@ -481,7 +482,29 @@ class ProjectManager:
     def update_shot_5d(self, project_id_or_dir: str | None, shot_id: str, updates: dict[str, Any]) -> dict[str, Any]:
         project, pdir = self.load_project(project_id_or_dir)
         _, shot, _ = self.find_shot(project, shot_id)
-        shot.update({k: v for k, v in updates.items() if k in _ALLOWED_SHOT_UPDATE_FIELDS})
+        cleaned: dict[str, Any] = {}
+        for k, v in updates.items():
+            if k not in _ALLOWED_SHOT_UPDATE_FIELDS:
+                continue
+            if k == "duration":
+                dur = float(v)
+                if not math.isfinite(dur) or not (0.5 <= dur <= 60.0):
+                    raise ValueError(f"duration 必须为 0.5–60.0 秒之间的有限数值，收到: {v}")
+                cleaned[k] = round(dur, 2)
+            elif k in ("anchor_ids", "style_tags"):
+                if isinstance(v, str):
+                    cleaned[k] = [v.strip()] if v.strip() else []
+                elif isinstance(v, (list, tuple)):
+                    cleaned[k] = [str(x).strip() for x in v if str(x).strip()]
+                else:
+                    raise ValueError(f"{k} 必须为字符串列表。")
+            elif k == "motion_payload":
+                if not isinstance(v, dict):
+                    raise ValueError("motion_payload 必须为 JSON 对象 (dict)。")
+                cleaned[k] = v
+            else:
+                cleaned[k] = v
+        shot.update(cleaned)
         self.save_project(project, pdir)
         return shot
 

@@ -118,6 +118,7 @@ export function AssetVault({
     } catch (err) {
       onNotify(`上传失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
+      if (fileInputRef.current) fileInputRef.current.value = "";
       setTimeout(() => setUploadPct(null), 450);
     }
   };
@@ -177,6 +178,23 @@ export function AssetVault({
 
   const deliv = project?.deliverables;
   const slug = project?.slug || "avt";
+  const deliveryRows = deliv?.subtitled_mp4 ? [
+    { name: "含字幕成片.mp4", links: [
+      { label: "定位", fn: () => onRevealPath(deliv.subtitled_mp4!) },
+      { label: "存桌面", fn: () => onSaveCopy(deliv.subtitled_mp4!, `${slug}_subtitled.mp4`) },
+    ] },
+    ...(deliv.clean_mp4 ? [{ name: "母片与字幕", links: [
+      { label: "母片", fn: () => onRevealPath(deliv.clean_mp4!) },
+      ...(deliv.srt_path ? [{ label: "SRT", mono: true, fn: () => onSaveCopy(deliv.srt_path!, `${slug}.srt`) }] : []),
+      ...(deliv.vtt_path ? [{ label: "VTT", mono: true, fn: () => onSaveCopy(deliv.vtt_path!, `${slug}.vtt`) }] : []),
+    ] }] : []),
+    ...(deliv.cover_jpg ? [{ name: "封面 cover.jpg", links: [
+      { label: "定位", fn: () => onRevealPath(deliv.cover_jpg!) },
+      { label: "存桌面", fn: () => onSaveCopy(deliv.cover_jpg!, `${slug}_cover.jpg`) },
+    ] }] : []),
+    ...(deliv.animatic_mp4 ? [{ name: "$0 预演片", links: [{ label: "定位", fn: () => onRevealPath(deliv.animatic_mp4!) }] }] : []),
+    ...(deliv.chapter_pack?.length ? [{ name: `分章节包 (${deliv.chapter_pack.length})`, links: [{ label: "目录", fn: () => onRevealPath(deliv.chapter_pack![0].path) }] }] : []),
+  ] : [];
 
   return (
     <aside class="col-left">
@@ -229,23 +247,11 @@ export function AssetVault({
         {tab === "project" && (
           <div class="asset-list">
             {filteredAnchors.length === 0 ? (
-              <div class="empty-note">
-                {(project?.anchors || []).length === 0 ? "暂无参考素材。拖入角色定妆图、商品实拍图或人声样本后即可在镜头中绑定。" : "当前筛选条件下无匹配素材。"}
-              </div>
+              <div class="empty-note">{(project?.anchors || []).length === 0 ? "暂无参考素材。拖入角色定妆图、商品实拍图或人声样本后即可在镜头中绑定。" : "当前筛选条件下无匹配素材。"}</div>
             ) : filteredAnchors.map((anc) => (
               <AssetRow
-                key={anc.anchor_id}
-                type={anc.asset_type}
-                url={anc.media_url}
-                name={anc.name}
-                meta={
-                  <>
-                    <span class={`dot ${anc.asset_id ? "ok" : ""}`} />
-                    <span>{anc.asset_type === "audio" ? "声音" : anc.asset_type === "video" ? "视频" : "视觉"}</span>
-                    <span>·</span>
-                    <span>{anc.asset_id ? (anc.reused_from_cache ? "已复用" : "已同步") : "本地"}</span>
-                  </>
-                }
+                key={anc.anchor_id} type={anc.asset_type} url={anc.media_url} name={anc.name}
+                meta={<><span class={`dot ${anc.asset_id ? "ok" : ""}`} /><span>{anc.asset_type === "audio" ? "声音" : anc.asset_type === "video" ? "视频" : "视觉"}</span><span>·</span><span>{anc.asset_id ? (anc.reused_from_cache ? "已复用" : "已同步") : "本地"}</span></>}
                 actions={
                   <>
                     {anc.asset_type === "image" && (
@@ -264,23 +270,14 @@ export function AssetVault({
         {tab === "ip" && (
           <div class="asset-list">
             {filteredIP.length === 0 ? (
-              <div class="empty-note">
-                {ipLibrary.length === 0 ? "暂无常驻 IP 素材。可在素材列表中将角色、音色或品牌视觉存为跨工程复用资产。" : "无匹配的常驻 IP 素材。"}
-              </div>
+              <div class="empty-note">{ipLibrary.length === 0 ? "暂无常驻 IP 素材。可在素材列表中将角色、音色或品牌视觉存为跨工程复用资产。" : "无匹配的常驻 IP 素材。"}</div>
             ) : filteredIP.map((it) => (
               <AssetRow
-                key={it.id}
-                type={it.asset_type}
-                url={it.media_url}
-                name={it.name}
+                key={it.id} type={it.asset_type} url={it.media_url} name={it.name}
                 meta={<span>{(it.tags || []).slice(0, 2).join(" · ") || it.asset_type}</span>}
                 actions={
                   <>
-                    {project && (
-                      <button class="btn-link" onClick={() => onUploadedAnchor(it.local_path, it.name, it.asset_type, "crop")}>
-                        <IconPlus size={11} /><span>引入</span>
-                      </button>
-                    )}
+                    {project && <button class="btn-link" onClick={() => onUploadedAnchor(it.local_path, it.name, it.asset_type, "crop")}><IconPlus size={11} /><span>引入</span></button>}
                     <button class="btn-link danger" onClick={() => deleteIPItem(it.id)}><IconTrash size={11} /><span>移除</span></button>
                   </>
                 }
@@ -315,46 +312,18 @@ export function AssetVault({
           {platformPresets.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
         </select>
 
-        {deliv?.subtitled_mp4 ? (
+        {deliveryRows.length > 0 ? (
           <div class="delivery-list">
-            <div class="delivery-row">
-              <span class="delivery-row-name">含字幕成片.mp4</span>
-              <span class="delivery-links">
-                <button class="btn-link" onClick={() => onRevealPath(deliv.subtitled_mp4!)}>定位</button>
-                <button class="btn-link" onClick={() => onSaveCopy(deliv.subtitled_mp4!, `${slug}_subtitled.mp4`)}>存桌面</button>
-              </span>
-            </div>
-            {deliv.clean_mp4 && (
-              <div class="delivery-row">
-                <span class="delivery-row-name">母片与字幕</span>
+            {deliveryRows.map((row) => (
+              <div key={row.name} class="delivery-row">
+                <span class="delivery-row-name">{row.name}</span>
                 <span class="delivery-links">
-                  <button class="btn-link" onClick={() => onRevealPath(deliv.clean_mp4!)}>母片</button>
-                  {deliv.srt_path && <button class="btn-link mono" onClick={() => onSaveCopy(deliv.srt_path!, `${slug}.srt`)}>SRT</button>}
-                  {deliv.vtt_path && <button class="btn-link mono" onClick={() => onSaveCopy(deliv.vtt_path!, `${slug}.vtt`)}>VTT</button>}
+                  {row.links.map((lk) => (
+                    <button key={lk.label} class={`btn-link${"mono" in lk && lk.mono ? " mono" : ""}`} onClick={lk.fn}>{lk.label}</button>
+                  ))}
                 </span>
               </div>
-            )}
-            {deliv.cover_jpg && (
-              <div class="delivery-row">
-                <span class="delivery-row-name">封面 cover.jpg</span>
-                <span class="delivery-links">
-                  <button class="btn-link" onClick={() => onRevealPath(deliv.cover_jpg!)}>定位</button>
-                  <button class="btn-link" onClick={() => onSaveCopy(deliv.cover_jpg!, `${slug}_cover.jpg`)}>存桌面</button>
-                </span>
-              </div>
-            )}
-            {deliv.animatic_mp4 && (
-              <div class="delivery-row">
-                <span class="delivery-row-name">$0 预演片</span>
-                <button class="btn-link" onClick={() => onRevealPath(deliv.animatic_mp4!)}>定位</button>
-              </div>
-            )}
-            {deliv.chapter_pack && deliv.chapter_pack.length > 0 && (
-              <div class="delivery-row">
-                <span class="delivery-row-name">分章节包 ({deliv.chapter_pack.length})</span>
-                <button class="btn-link" onClick={() => onRevealPath(deliv.chapter_pack![0].path)}>目录</button>
-              </div>
-            )}
+            ))}
           </div>
         ) : (
           <div class="delivery-row">
@@ -366,17 +335,12 @@ export function AssetVault({
 
       {cropModal && (
         <Modal
-          title="首帧构图适配"
-          icon={<IconScissors size={14} />}
-          wide
-          onClose={() => setCropModal(null)}
-          footerEnd
+          title="首帧构图适配" icon={<IconScissors size={14} />} wide onClose={() => setCropModal(null)} footerEnd
           footer={
             <>
               <button class="btn-subtle" onClick={() => setCropModal(null)}>取消</button>
               <button
-                class="btn-primary"
-                disabled={cropModal.loading}
+                class="btn-primary" disabled={cropModal.loading}
                 onClick={async () => {
                   const chosen = cropModal[cropModal.selectedMode];
                   if (chosen?.local_path) {
@@ -395,13 +359,10 @@ export function AssetVault({
             <span style={{ fontSize: "11.5px", color: "var(--text-secondary)" }}>对比居中裁切与毛玻璃留白，避免人物头顶或商品包装被裁切。</span>
             <div style={{ display: "flex", gap: "4px" }}>
               {ASPECT_OPTIONS.map((ar) => (
-                <button key={ar} class={`btn-subtle mono ${cropModal.aspect === ar ? "active" : ""}`} onClick={() => runCropCompare(cropModal.anchor, ar, cropModal.selectedMode)}>
-                  {ar}
-                </button>
+                <button key={ar} class={`btn-subtle mono ${cropModal.aspect === ar ? "active" : ""}`} onClick={() => runCropCompare(cropModal.anchor, ar, cropModal.selectedMode)}>{ar}</button>
               ))}
             </div>
           </div>
-
           {cropModal.loading ? (
             <div style={{ padding: "32px", textAlign: "center", color: "var(--text-tertiary)" }}>正在生成适配预览...</div>
           ) : (
@@ -414,9 +375,7 @@ export function AssetVault({
                       <span>{opt.title}</span>
                       <span class="mono" style={{ fontSize: "10.5px", color: "var(--text-tertiary)" }}>{variant ? `${variant.width}×${variant.height}` : ""}</span>
                     </div>
-                    <div class="compare-media">
-                      {variant?.media_url && <img src={`${variant.media_url}${variant.media_url.startsWith("http") ? `&t=${Date.now()}` : ""}`} alt={opt.alt} />}
-                    </div>
+                    <div class="compare-media">{variant?.media_url && <img src={`${variant.media_url}${variant.media_url.startsWith("http") ? `&t=${Date.now()}` : ""}`} alt={opt.alt} />}</div>
                     <div class="compare-desc">{opt.desc}</div>
                   </button>
                 );

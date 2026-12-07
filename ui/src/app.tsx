@@ -70,6 +70,7 @@ function StudioApp() {
   const [selectedShotId, setSelectedShotId] = useState<string | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(urlParams.get("theme") === "light" ? "light" : "dark");
   const [compactTab, setCompactTab] = useState<"stage" | "inspector" | "vault">("stage");
+  const [inspectorDirty, setInspectorDirty] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState("");
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: "info" | "ok" | "error" } | null>(null);
@@ -218,8 +219,62 @@ function StudioApp() {
     return t.length < 4 ? null : t.startsWith("sk-cn-") ? "cn" : "global";
   }, [apiKeyInput]);
 
+  const handleSaveShot = async (shotId: string, updates: Record<string, unknown>) => {
+    if (!connected) {
+      mutateDemoShot(shotId, (s) => ({ ...s, ...(updates as Partial<Shot>) }));
+      return notify("演示模式：镜头参数已本地更新", "ok");
+    }
+    await runToolAction(`save:${shotId}`, "app_update_shot", { project_id: project?.project_id, shot_id: shotId, updates }, "镜头参数已保存", "保存失败");
+  };
+
+  const handleMoveShot = async (shotId: string, dir: "up" | "down") => {
+    if (!connected && project) {
+      const nextChs = project.chapters.map((c) => {
+        const idx = c.shots.findIndex((s) => s.shot_id === shotId);
+        const swap = dir === "up" ? idx - 1 : idx + 1;
+        if (idx < 0 || swap < 0 || swap >= c.shots.length) return c;
+        const arr = [...c.shots];
+        [arr[idx], arr[swap]] = [arr[swap], arr[idx]];
+        return { ...c, shots: arr };
+      });
+      patchActiveProject({ ...project, chapters: nextChs });
+      return notify("演示模式：镜头顺序已更新", "ok");
+    }
+    await runToolAction(`move:${shotId}`, "app_reorder_shots", { project_id: project?.project_id, move_shot_id: shotId, direction: dir }, "镜头顺序已更新", "重排失败");
+  };
+
+  const handleReorderChapterShots = async (chId: string, ids: string[]) => {
+    if (!connected && project) {
+      const nextChs = project.chapters.map((c) => {
+        if (c.chapter_id !== chId) return c;
+        const byId = new Map(c.shots.map((s) => [s.shot_id, s]));
+        return { ...c, shots: ids.map((i) => byId.get(i)).filter((s): s is Shot => Boolean(s)) };
+      });
+      patchActiveProject({ ...project, chapters: nextChs });
+      return notify("演示模式：时间线顺序已更新", "ok");
+    }
+    await runToolAction("reorder", "app_reorder_shots", { project_id: project?.project_id, chapter_id: chId, ordered_shot_ids: ids }, "时间线顺序已更新", "重排失败");
+  };
+
+  const handleSelectProject = async (opts: { project_id?: string; template_id?: string }, okMsg: string) => {
+    if (!connected && opts.template_id && snapshot) {
+      const tpl = snapshot.starter_templates.find((t) => t.id === opts.template_id);
+      if (tpl) {
+        patchActiveProject({
+          project_id: tpl.id, slug: tpl.id, title: tpl.title, track: tpl.track,
+          aspect_ratio: tpl.aspect_ratio, resolution: tpl.resolution, budget_limit: tpl.budget_limit,
+          anchors: [], chapters: tpl.chapters, charged_amount: 0, reserved_amount: 0,
+        });
+        setSelectedShotId(tpl.chapters[0]?.shots[0]?.shot_id || null);
+        return notify(`演示模式：已切换至模板「${tpl.title}」`, "ok");
+      }
+    }
+    await runToolAction(`proj:${opts.template_id || opts.project_id || ""}`, "app_select_project", opts, okMsg, "切换失败");
+  };
+
   const handleCompose = async () => {
     if (!project) return;
+    if (!connected) return notify("当前为离线演示模式，请在 Antigravity 中打开工作台以调用本地 FFmpeg 合成", "info");
     await runToolAction("compose", "app_compose_project", {
       project_id: project.project_id, ...(selectedPreset ? { platform_preset: selectedPreset } : {}),
       burn_subtitles: true, export_chapter_packs: true,
@@ -228,6 +283,7 @@ function StudioApp() {
 
   const handlePreviewAnimatic = async () => {
     if (!project) return;
+    if (!connected) return notify("当前为离线演示模式，请在 Antigravity 中打开工作台生成 $0 预演片", "info");
     await runToolAction("animatic", "app_preview_animatic", { project_id: project.project_id, resolution: "720p" }, "$0 预演片已合成，可在左栏交付区查看", "预演失败");
   };
 
@@ -329,13 +385,13 @@ function StudioApp() {
     fetch(`${mediaBaseUrl}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
   const handleRevealPath = async (p: string) => {
-    if (!mediaBaseUrl) return;
+    if (!mediaBaseUrl) return notify("当前为离线演示模式，本地文件定位需连接工作台服务", "info");
     await postMediaLocal("/reveal", { path: p });
     notify("已在文件管理器中定位", "ok");
   };
 
   const handleSaveCopy = async (p: string, filename: string) => {
-    if (!mediaBaseUrl) return;
+    if (!mediaBaseUrl) return notify("当前为离线演示模式，保存副本需连接工作台服务", "info");
     const data = await (await postMediaLocal("/save-copy", { path: p, destination: "desktop", filename })).json();
     if (data.ok) notify(`已保存至桌面：${filename}`, "ok");
   };
@@ -351,7 +407,14 @@ function StudioApp() {
           {project && (
             <>
               <span class="crumb-sep">/</span>
-              <span class="project-title-text" title={project.title}>{project.title}</span>
+              {(snapshot?.recent_projects?.length || 0) > 1 ? (
+                <select
+                  class="project-switcher" value={project.project_id} title="切换最近工程" aria-label="切换工程"
+                  onChange={(e) => handleSelectProject({ project_id: (e.currentTarget as HTMLSelectElement).value }, "已切换工程")}
+                >
+                  {snapshot!.recent_projects.map((rp) => <option key={rp.project_id} value={rp.project_id}>{rp.title}</option>)}
+                </select>
+              ) : <span class="project-title-text" title={project.title}>{project.title}</span>}
               <span class="track-label">{TRACK_LABELS[project.track] || "视频工程"}</span>
             </>
           )}
@@ -401,7 +464,14 @@ function StudioApp() {
 
       <nav class="compact-nav">
         {COMPACT_TABS.map(([id, label]) => (
-          <button key={id} class={`compact-tab ${compactTab === id ? "active" : ""}`} onClick={() => setCompactTab(id)}>{label}</button>
+          <button key={id} class={`compact-tab ${compactTab === id ? "active" : ""}`} onClick={() => setCompactTab(id)}>
+            <span>
+              {id === "inspector" && selectedShot ? `${label} ${shotCode(selectedShot)}`
+                : id === "vault" && project ? `素材 (${project.anchors.length})`
+                : label}
+            </span>
+            {id === "inspector" && inspectorDirty && <span class="dot accent" style={{ marginLeft: "5px" }} />}
+          </button>
         ))}
       </nav>
 
@@ -410,7 +480,7 @@ function StudioApp() {
           project={project} ipLibrary={snapshot?.ip_library || []} starterTemplates={snapshot?.starter_templates || []}
           platformPresets={snapshot?.platform_presets || []} selectedPreset={selectedPreset} mediaBaseUrl={mediaBaseUrl}
           busyAction={busyAction} onChangePreset={setSelectedPreset} onUploadedAnchor={handleUploadedAnchor}
-          onSelectTemplate={async (id) => { await runToolAction(`tpl:${id}`, "app_select_project", { template_id: id }, "已载入模板分镜", "载入失败"); }}
+          onSelectTemplate={async (id) => { await handleSelectProject({ template_id: id }, "已载入模板分镜"); }}
           onRefresh={() => refreshStudio(false, project?.project_id)} onRevealPath={handleRevealPath}
           onSaveCopy={handleSaveCopy} onCompose={handleCompose} onNotify={(m) => notify(m, "info")}
         />
@@ -431,9 +501,10 @@ function StudioApp() {
                 project={project} selectedShotId={selectedShot?.shot_id || null} currencySymbol={currencySymbol}
                 validation={snapshot?.validation} busyAction={busyAction} onSelectShot={setSelectedShotId}
                 onSelectTake={handleSelectTake} onToggleTakeStar={handleToggleTakeStar} onQuickReroll={handleQuickReroll}
-                onMoveShot={async (id, dir) => { await runToolAction(`move:${id}`, "app_reorder_shots", { project_id: project.project_id, move_shot_id: id, direction: dir }, "镜头顺序已更新", "重排失败"); }}
-                onReorderChapterShots={async (chId, ids) => { await runToolAction("reorder", "app_reorder_shots", { project_id: project.project_id, chapter_id: chId, ordered_shot_ids: ids }, "时间线顺序已更新", "重排失败"); }}
+                onMoveShot={handleMoveShot}
+                onReorderChapterShots={handleReorderChapterShots}
                 onChainLastFrame={async (id) => { await runToolAction(`chain:${id}`, "app_chain_last_frame", { project_id: project.project_id, shot_id: id }, "已提取尾帧并绑定至下一镜", "尾帧续接失败"); }}
+                onInspectShot={() => setCompactTab("inspector")}
               />
             </>
           ) : (
@@ -458,8 +529,9 @@ function StudioApp() {
           <PromptInspector
             project={project} shot={selectedShot} currencySymbol={currencySymbol} currency={currency}
             quota={snapshot?.quota || null} guardrails={snapshot?.guardrails || null} busyAction={busyAction}
-            onSaveShot={async (id, updates) => { await runToolAction(`save:${id}`, "app_update_shot", { project_id: project.project_id, shot_id: id, updates }, "镜头参数已保存", "保存失败"); }}
+            onSaveShot={handleSaveShot}
             onRerollShot={handleRerollShot} onAttachToChat={handleAttachToChat}
+            onDirtyChange={setInspectorDirty}
           />
         ) : (
           <aside class="col-right">
@@ -642,8 +714,23 @@ function StudioApp() {
               <button
                 class="btn-primary"
                 onClick={async () => {
+                  const floorVal = parseFloat(floorInput) || 0;
+                  const budgetVal = parseFloat(budgetInput) || 20;
+                  if (!connected && snapshot) {
+                    const isUsd = currency === "USD";
+                    setSnapshot((prev) => prev ? {
+                      ...prev,
+                      guardrails: {
+                        ...prev.guardrails,
+                        ...(isUsd ? { min_balance_floor_usd: floorVal, default_project_budget_usd: budgetVal } : { min_balance_floor_cny: floorVal, default_project_budget_cny: budgetVal }),
+                        require_pilot_for_long_projects: pilotGateInput,
+                      },
+                    } : prev);
+                    setActiveModal(null);
+                    return notify("演示模式：预算护栏已本地更新", "ok");
+                  }
                   const res = await runToolAction("guardrails", "app_update_guardrails", {
-                    min_balance_floor: parseFloat(floorInput) || 0, default_project_budget: parseFloat(budgetInput) || 20,
+                    min_balance_floor: floorVal, default_project_budget: budgetVal,
                     require_pilot_for_long_projects: pilotGateInput,
                   }, "预算护栏已保存", "更新失败");
                   if (res) { await refreshStudio(false, project?.project_id); setActiveModal(null); }

@@ -14,6 +14,7 @@ interface PromptInspectorProps {
   onSaveShot: (shotId: string, updates: Record<string, unknown>) => Promise<void>;
   onRerollShot: (shotId: string, updates: Record<string, unknown>, draft?: boolean) => Promise<void>;
   onAttachToChat: (shot: Shot, draftState: Record<string, unknown>) => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const STYLE_PRESETS: Record<string, string[]> = {
@@ -66,7 +67,7 @@ function computeSpeechPace(dialogue: string, durationSec: number): { rate: numbe
 }
 
 export function PromptInspector({
-  project, shot, currencySymbol, currency, quota, guardrails, busyAction, onSaveShot, onRerollShot, onAttachToChat,
+  project, shot, currencySymbol, currency, quota, guardrails, busyAction, onSaveShot, onRerollShot, onAttachToChat, onDirtyChange,
 }: PromptInspectorProps) {
   const [viewMode, setViewMode] = useState<"card" | "source">("card");
   const [form, setForm] = useState<DraftForm>(() => fromShot(shot));
@@ -78,11 +79,53 @@ export function PromptInspector({
     : "";
   useEffect(() => { if (shot) setForm(fromShot(shot)); }, [shotSyncKey]);
 
+  const isDirty = useMemo(() => (shot ? JSON.stringify(form) !== JSON.stringify(fromShot(shot)) : false), [form, shot]);
+  const motionJsonError = useMemo(() => {
+    if (shot?.kind !== "motion_card") return null;
+    try {
+      const parsed = JSON.parse(form.motionJson);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? null : "动效参数必须为 JSON 对象";
+    } catch {
+      return "JSON 语法有误，修正后方可保存";
+    }
+  }, [shot?.kind, form.motionJson]);
+
+  useEffect(() => { onDirtyChange?.(isDirty); }, [isDirty, onDirtyChange]);
+
   const patch = <K extends keyof DraftForm>(key: K, val: DraftForm[K]) => setForm((prev) => ({ ...prev, [key]: val }));
   const toggleIn = (key: "anchorIds" | "styleTags", item: string) =>
     setForm((prev) => ({ ...prev, [key]: prev[key].includes(item) ? prev[key].filter((x) => x !== item) : [...prev[key], item] }));
 
   const pace = useMemo(() => computeSpeechPace(form.dialogue, shot?.duration || 0), [form.dialogue, shot?.duration]);
+
+  const collectUpdates = (): Record<string, unknown> => {
+    const base: Record<string, unknown> = {
+      anchor_ids: form.anchorIds, action_prompt: form.actionPrompt, style_tags: form.styleTags,
+      camera: form.camera, lighting: form.lighting, dialogue: form.dialogue, sfx_prompt: form.sfxPrompt,
+      model: form.model, draft: form.draftMode, no_embedded_text: form.noTextLock,
+    };
+    if (viewMode === "source" && form.rawPrompt.trim() && form.rawPrompt.trim() !== (shot?.compiled_prompt || "").trim()) {
+      base.custom_prompt_override = form.rawPrompt.trim();
+    } else if (viewMode === "card") {
+      base.custom_prompt_override = null;
+    }
+    if (shot?.kind === "motion_card") {
+      base.motion_template = form.motionTemplate;
+      base.motion_payload = JSON.parse(form.motionJson);
+    }
+    return base;
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s" && shot && busyAction === null && !motionJsonError) {
+        e.preventDefault();
+        onSaveShot(shot.shot_id, collectUpdates());
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [shot, form, viewMode, busyAction, motionJsonError]);
 
   if (!shot) {
     return (
@@ -92,24 +135,6 @@ export function PromptInspector({
       </aside>
     );
   }
-
-  const collectUpdates = (): Record<string, unknown> => {
-    const base: Record<string, unknown> = {
-      anchor_ids: form.anchorIds, action_prompt: form.actionPrompt, style_tags: form.styleTags,
-      camera: form.camera, lighting: form.lighting, dialogue: form.dialogue, sfx_prompt: form.sfxPrompt,
-      model: form.model, draft: form.draftMode, no_embedded_text: form.noTextLock,
-    };
-    if (viewMode === "source" && form.rawPrompt.trim() && form.rawPrompt.trim() !== (shot.compiled_prompt || "").trim()) {
-      base.custom_prompt_override = form.rawPrompt.trim();
-    } else if (viewMode === "card") {
-      base.custom_prompt_override = null;
-    }
-    if (shot.kind === "motion_card") {
-      base.motion_template = form.motionTemplate;
-      try { base.motion_payload = JSON.parse(form.motionJson); } catch { /* ignore incomplete json */ }
-    }
-    return base;
-  };
 
   const trackStyles = STYLE_PRESETS[project.track] || STYLE_PRESETS.education;
   const spec = MODEL_RATES_CNY[form.model] || MODEL_RATES_CNY["seedance-2.5"];
@@ -129,6 +154,9 @@ export function PromptInspector({
         <div class="insp-heading">
           <span class="mono" style={{ color: "var(--accent)" }}>{shotCode(shot)}</span>
           <span>镜头精修</span>
+          {isDirty && (
+            <button class="btn-link" onClick={() => setForm(fromShot(shot))} title="放弃未保存的改动">还原</button>
+          )}
         </div>
         <div class="mode-switch">
           {([["card", "参数"], ["source", "源码"]] as const).map(([m, lbl]) => (
@@ -171,6 +199,7 @@ export function PromptInspector({
                   {MOTION_TEMPLATES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                 </select>
                 <textarea class="studio-textarea mono" rows={6} value={form.motionJson} onInput={(e) => patch("motionJson", (e.currentTarget as HTMLTextAreaElement).value)} />
+                {motionJsonError && <div class="cost-warn"><IconAlert size={12} /><span>{motionJsonError}</span></div>}
               </div>
             ) : (
               <>
@@ -248,15 +277,15 @@ export function PromptInspector({
         )}
 
         <div class="insp-actions-top">
-          <button class="btn-subtle" disabled={busyAction !== null} onClick={() => onSaveShot(shot.shot_id, collectUpdates())}>
-            <IconCheck size={13} /><span>保存</span>
+          <button class={`btn-subtle ${isDirty ? "active" : ""}`} disabled={busyAction !== null || Boolean(motionJsonError)} onClick={() => onSaveShot(shot.shot_id, collectUpdates())} title="保存当前镜头修改 (Cmd/Ctrl+S)">
+            {isDirty ? <span class="dot accent" /> : <IconCheck size={13} />}<span>{isDirty ? "保存 *" : "保存"}</span>
           </button>
-          <button class="btn-subtle" onClick={() => onAttachToChat(shot, collectUpdates())} title="将本镜改动打包为结构化修改单发给 AI">
+          <button class="btn-subtle" disabled={Boolean(motionJsonError)} onClick={() => onAttachToChat(shot, collectUpdates())} title="将本镜改动打包为结构化修改单发给 AI">
             <IconSend size={12} /><span>发指令给 AI</span>
           </button>
         </div>
 
-        <button class="btn-neutral-cta" disabled={busyAction !== null} onClick={() => onRerollShot(shot.shot_id, collectUpdates(), form.draftMode)}>
+        <button class="btn-neutral-cta" disabled={busyAction !== null || Boolean(motionJsonError)} onClick={() => onRerollShot(shot.shot_id, collectUpdates(), form.draftMode)}>
           <IconRotateCcw size={13} />
           <span>{busyAction === `reroll:${shot.shot_id}` ? "渲染中..." : `${shot.kind === "motion_card" ? "重绘动效" : "重拍新 Take"} · ${estReroll}`}</span>
         </button>

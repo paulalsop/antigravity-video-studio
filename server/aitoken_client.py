@@ -427,7 +427,9 @@ class AiTokenClient:
             await asyncio.sleep(sleep_for)
             wait_s = min(wait_s * 1.25, 8.0)
 
-    async def download_file(self, url: str, dest_path: Path) -> Path:
+    async def download_file(self, url: str, dest_path: Path, *, max_bytes: int = 2 * 1024**3) -> Path:
+        if not str(url or "").lower().startswith(("http://", "https://")):
+            raise ValueError("download_file 仅支持 http:// 或 https:// URL。")
         dest = Path(dest_path)
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp_path, written = make_sibling_tmp_path(dest, suffix=".part.tmp"), 0
@@ -438,8 +440,10 @@ class AiTokenClient:
                         raise AiTokenError(f"下载素材失败 ({resp.status_code})", status_code=resp.status_code)
                     with open(tmp_path, "wb") as f:
                         async for chunk in resp.aiter_bytes(chunk_size=1024 * 256):
-                            f.write(chunk)
                             written += len(chunk)
+                            if written > max_bytes:
+                                raise AiTokenError(f"下载素材体积超出安全上限 ({max_bytes} bytes)")
+                            f.write(chunk)
                         f.flush()
                         os.fsync(f.fileno())
             if written == 0:
